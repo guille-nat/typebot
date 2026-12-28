@@ -1,9 +1,8 @@
 import { ORPCError } from "@orpc/server";
 import { Prisma } from "@prisma/client";
-import { env } from "@typebot.io/env";
 import { deleteArchivedFiles } from "@typebot.io/lib/s3/deleteArchivedFiles";
 import { fileDeletionStores } from "@typebot.io/lib/s3/fileDeletionStores";
-import { initClient } from "@typebot.io/lib/s3/initClient";
+import { getPrimaryFileDeletionStore } from "@typebot.io/lib/s3/getPrimaryFileDeletionStore";
 import { isS3Configured } from "@typebot.io/lib/s3/isS3Configured";
 import prisma from "@typebot.io/prisma";
 import { hasFileDeletionSchema } from "@typebot.io/prisma/hasFileDeletionSchema";
@@ -143,16 +142,13 @@ export const deleteTypebotData = async (
     checkFileDeletionHold(workspaceId);
     try {
       const resultIds = await getArchivedResultIds(scope, ids, cutoff);
-      await deleteArchivedFiles(
-        { id: "primary", client: initClient(), bucket: env.S3_BUCKET },
-        {
-          ...scope,
-          deleteBot: request.deleteBot,
-          resultIds,
-          exportVersions: new Set(),
-          publicOnly: true,
-        },
-      );
+      await deleteArchivedFiles(getPrimaryFileDeletionStore(), {
+        ...scope,
+        deleteBot: request.deleteBot,
+        resultIds,
+        exportVersions: new Set(),
+        publicOnly: true,
+      });
     } catch (cause) {
       throw new ORPCError("INTERNAL_SERVER_ERROR", {
         message:

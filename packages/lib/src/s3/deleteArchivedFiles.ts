@@ -1,7 +1,6 @@
 import { parseUploadPathSegment } from "./createUploadFilePath";
-import type { fileDeletionStores } from "./fileDeletionStores";
+import type { FileDeletionStore } from "./fileDeletionStores";
 
-type Store = ReturnType<typeof fileDeletionStores>[number];
 type Scope = {
   workspaceId: string;
   typebotId: string;
@@ -11,7 +10,10 @@ type Scope = {
   publicOnly?: boolean;
 };
 
-export const deleteArchivedFiles = async (store: Store, scope: Scope) => {
+export const deleteArchivedFiles = async (
+  store: FileDeletionStore,
+  scope: Scope,
+) => {
   const { workspaceId, typebotId, resultIds, deleteBot, exportVersions } =
     scope;
   for (const id of [workspaceId, typebotId, ...resultIds, ...exportVersions])
@@ -49,7 +51,7 @@ export const deleteArchivedFiles = async (store: Store, scope: Scope) => {
 };
 
 const removeMatching = async (
-  { client, bucket }: Store,
+  { client, bucket }: FileDeletionStore,
   prefix: string,
   matches: (suffix: string) => boolean = () => true,
 ) => {
@@ -72,7 +74,7 @@ const removeMatching = async (
 };
 
 const removeBatch = async (
-  client: Store["client"],
+  client: FileDeletionStore["client"],
   bucket: string,
   keys: string[],
 ) => {

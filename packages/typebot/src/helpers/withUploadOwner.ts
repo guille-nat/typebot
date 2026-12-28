@@ -1,5 +1,4 @@
-import { env } from "@typebot.io/env";
-import { initClient } from "@typebot.io/lib/s3/initClient";
+import { getObjectStorage } from "@typebot.io/lib/s3/getObjectStorage";
 import { isFileDeletionOnHold } from "@typebot.io/lib/s3/isFileDeletionOnHold";
 import { SignedUploadProxyError } from "@typebot.io/lib/s3/signedUploadProxy";
 import prisma from "@typebot.io/prisma";
@@ -57,7 +56,7 @@ export const withUploadOwner = async <A>(
   const result = await upload();
   if (!(await activeWorkspace())) {
     if (!isFileDeletionOnHold(owner) && (await hasFileDeletionSchema()))
-      await initClient().removeObject(env.S3_BUCKET, key);
+      await getObjectStorage().removeObject(key);
     throw invalidOwner();
   }
   return result;

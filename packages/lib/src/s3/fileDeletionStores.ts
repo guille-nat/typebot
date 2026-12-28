@@ -1,14 +1,32 @@
 import { env } from "@typebot.io/env";
 import { Client } from "minio";
 import { z } from "zod";
+import { createAzureFileDeletionStore } from "./createAzureFileDeletionStore";
+import { getAzureStorageConfig } from "./getAzureStorageConfig";
+
+export type FileDeletionStore = {
+  id: string;
+  bucket: string;
+  client: {
+    listObjectsV2: (
+      bucket: string,
+      prefix: string,
+      recursive: boolean,
+    ) => AsyncIterable<{ name?: string }>;
+    removeObject: (bucket: string, key: string) => Promise<void>;
+  };
+};
 
 export const fileDeletionStores = ({
   requireBoth = false,
 }: {
   requireBoth?: boolean;
 } = {}) => {
-  const stores = [];
-  if (
+  const stores: FileDeletionStore[] = [];
+  const azureStorageConfig = getAzureStorageConfig();
+  if (azureStorageConfig) {
+    stores.push(createAzureFileDeletionStore(azureStorageConfig));
+  } else if (
     env.S3_ENDPOINT &&
     env.S3_ACCESS_KEY &&
     env.S3_SECRET_KEY &&
