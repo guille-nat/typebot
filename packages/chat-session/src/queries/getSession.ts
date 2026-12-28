@@ -3,12 +3,38 @@ import prisma from "@typebot.io/prisma";
 import { z } from "zod";
 import { sessionStateSchema } from "../schemas";
 
+type StoredSession = NonNullable<Awaited<ReturnType<typeof findStoredSession>>>;
+
 export const getSession = async (sessionId: string) => {
-  const session = await prisma.chatSession.findUnique({
+  const storedSession = await findStoredSession(sessionId);
+  return storedSession ? parseUsableSession(storedSession) : null;
+};
+
+/**
+ * Tells a missing session apart from a stored one that can't be used anymore,
+ * such as when its bot or its workspace is gone.
+ */
+export const getSessionWithStoredCreatedAt = async (sessionId: string) => {
+  const storedSession = await findStoredSession(sessionId);
+  return {
+    session: storedSession ? await parseUsableSession(storedSession) : null,
+    storedCreatedAt: storedSession?.createdAt,
+  };
+};
+
+const findStoredSession = (sessionId: string) =>
+  prisma.chatSession.findUnique({
     where: { id: sessionId },
-    select: { id: true, state: true, updatedAt: true, isReplying: true },
+    select: {
+      id: true,
+      state: true,
+      createdAt: true,
+      updatedAt: true,
+      isReplying: true,
+    },
   });
-  if (!session) return null;
+
+const parseUsableSession = async (session: StoredSession) => {
   const parsedState = z
     .preprocess((val) => {
       // Retrocompatibility with old sessions
@@ -17,6 +43,51 @@ export const getSession = async (sessionId: string) => {
       return val;
     }, sessionStateSchema.nullable())
     .parse(session.state);
+  if (parsedState && !parsedState.workspaceId) {
+    const typebotId = parsedState.typebotsQueue[0]?.typebot.id;
+    if (!typebotId) return null;
+    const bot = await prisma.typebot.findFirst({
+      where: { id: typebotId, isArchived: { not: true } },
+      select: { id: true, workspaceId: true },
+    });
+    if (!bot || bot.id !== typebotId || !bot.workspaceId) return null;
+    // V1 merged linked groups into the root bot, even when the active
+    // bot had a different ID. Never grant a merged session another workspace.
+    const raw = session.state;
+    if (
+      raw &&
+      typeof raw === "object" &&
+      !("version" in raw) &&
+      "currentTypebotId" in raw &&
+      raw.currentTypebotId !== typebotId
+    ) {
+      if (typeof raw.currentTypebotId !== "string" || !raw.currentTypebotId)
+        return null;
+      const active = await prisma.typebot.findFirst({
+        where: {
+          id: raw.currentTypebotId,
+          workspaceId: bot.workspaceId,
+          isArchived: { not: true },
+        },
+        select: { id: true, workspaceId: true },
+      });
+      if (
+        active?.id !== raw.currentTypebotId ||
+        active.workspaceId !== bot.workspaceId
+      )
+        return null;
+    }
+    parsedState.workspaceId = bot.workspaceId;
+  }
+  // Older Builder previews have neither previewUserId nor a result. Only
+  // a template started by the server can run without a live workspace.
+  if (parsedState && !parsedState.isTemplatePreview) {
+    const workspace = await prisma.workspace.findUnique({
+      where: { id: parsedState.workspaceId },
+      select: { isSuspended: true },
+    });
+    if (!workspace || workspace.isSuspended) return null;
+  }
   Sentry.setUser({ id: parsedState?.typebotsQueue[0].typebot.id });
   return {
     ...session,

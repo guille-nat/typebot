@@ -7,7 +7,9 @@ import {
   NodemailerError,
 } from "@typebot.io/lib/nodemailer/NodemailerClient";
 import { RedisClient } from "@typebot.io/lib/redis/RedisClient";
+import { isFileDeletionOnHold } from "@typebot.io/lib/s3/isFileDeletionOnHold";
 import { S3UploadClient } from "@typebot.io/lib/s3/S3UploadClient";
+import { hasFileDeletionSchema } from "@typebot.io/prisma/hasFileDeletionSchema";
 import { reportWorkflowFailureToSentry } from "@typebot.io/telemetry/reportWorkflowFailureToSentry";
 import { TypebotService } from "@typebot.io/typebot/services/TypebotService";
 import { Effect, Layer, Option, Ref, Schema, ServiceMap } from "effect";
@@ -28,6 +30,12 @@ export class PrismaConnectionError extends Schema.TaggedErrorClass<PrismaConnect
     message: Schema.String,
   },
 ) {}
+
+const fileDeletionSchema = Effect.tryPromise({
+  try: hasFileDeletionSchema,
+  catch: () =>
+    new PrismaConnectionError({ message: "Unable to check export schema" }),
+});
 
 export class TypebotNotFoundError extends Schema.TaggedErrorClass<TypebotNotFoundError>()(
   "@typebot/TypebotNotFoundError",
@@ -88,161 +96,224 @@ export const ExportResultsWorkflow = Workflow.make({
 });
 
 export const ExportResultsWorkflowLayer = ExportResultsWorkflow.toLayer(
-  Effect.fnUntraced(function* (payload, executionId) {
-    yield* Effect.annotateLogsScoped({
-      workflowId: payload.id,
-      typebotId: payload.typebotId,
-      executionId,
-    });
+  Effect.fnUntraced(
+    function* (payload, executionId) {
+      yield* Effect.annotateLogsScoped({
+        workflowId: payload.id,
+        typebotId: payload.typebotId,
+        executionId,
+      });
 
-    const { nextAuthUrl } = yield* NextAuthConfig;
+      const { nextAuthUrl } = yield* NextAuthConfig;
 
-    const typebot = yield* Activity.make({
-      name: "GetTypebot",
-      error: Schema.Union([
-        PrismaConnectionError,
-        TypebotNotFoundError,
-        TooManyAttemptsError,
-        TypebotVersionTooLowError,
-      ]),
-      success: Schema.Struct({
-        id: Schema.String,
-        groups: Schema.Any,
-        variables: Schema.Any,
-        name: Schema.String,
-        publicId: Schema.NullOr(Schema.String),
-        resultsTablePreferences: Schema.Any,
-        workspaceId: Schema.String,
-      }),
-      execute: Effect.gen(function* () {
-        const totalAttempts = yield* Activity.CurrentAttempt;
-        if (totalAttempts >= 3) {
-          return yield* new TooManyAttemptsError({
-            message: `Typebot lookup failed after ${totalAttempts} attempts`,
-          });
-        }
-        const typebotService = yield* TypebotService;
-        const typebot = yield* typebotService.findUnique({
-          where: {
-            id: payload.typebotId,
-          },
-          select: {
-            id: true,
-            name: true,
-            publicId: true,
-            version: true,
-            groups: true,
-            variables: true,
-            workspaceId: true,
-            resultsTablePreferences: true,
-          },
-        });
-
-        if (!typebot) return yield* new TypebotNotFoundError();
-
-        if (Number(typebot.version) < 6)
-          return yield* new TypebotVersionTooLowError();
-
-        return {
-          ...typebot,
-          groups: parseGroups(typebot.groups, {
-            typebotVersion: typebot.version,
-          }),
-        };
-      }).pipe(
-        Effect.tapError((error) => Effect.logError(error)),
-        Activity.retry({
-          times: 3,
+      const typebot = yield* Activity.make({
+        name: "GetTypebot",
+        error: Schema.Union([
+          PrismaConnectionError,
+          TypebotNotFoundError,
+          TooManyAttemptsError,
+          TypebotVersionTooLowError,
+        ]),
+        success: Schema.Struct({
+          id: Schema.String,
+          groups: Schema.Any,
+          variables: Schema.Any,
+          name: Schema.String,
+          publicId: Schema.NullOr(Schema.String),
+          resultsTablePreferences: Schema.Any,
+          workspaceId: Schema.String,
+          resultsExportVersion: Schema.optional(Schema.NullOr(Schema.String)),
         }),
-      ),
-    });
-
-    const fileName = getExportFileName(
-      {
-        id: payload.typebotId,
-        name: typebot.name,
-        publicId: typebot.publicId,
-      },
-      payload.timeFilter,
-    );
-
-    const s3Key = `private/tmp/workspaces/${typebot.workspaceId}/typebots/${payload.typebotId}/results-exports/${fileName}`;
-
-    yield* Activity.make({
-      name: "ExportResultsToS3",
-      error: Schema.Union([
-        PrismaConnectionError,
-        Schema.instanceOf(PlatformError),
-        TooManyAttemptsError,
-        RedisConfigError,
-        ProgressReporterError,
-        S3UploadError,
-      ]),
-      success: Schema.Struct({
-        totalRowsExported: Schema.Number,
-      }),
-      execute: Effect.gen(function* () {
-        const totalAttempts = yield* Activity.CurrentAttempt;
-        if (totalAttempts > 2) {
-          return yield* new TooManyAttemptsError({
-            message: `ExportResultsToS3 failed after ${totalAttempts} attempts`,
-          });
-        }
-
-        const { csvStream, totalRowsExportedRef } = yield* streamResultsToCsvV2(
-          typebot,
-          {
-            includeDeletedBlocks: payload.includeDeletedBlocks,
-            timeFilter: payload.timeFilter,
-            timeZone: payload.timeZone,
-          },
-        );
-
-        const s3UploadClient = yield* S3UploadClient;
-
-        yield* s3UploadClient
-          .uploadObject({
-            key: s3Key,
-            body: csvStream,
-            metadata: {
-              "Content-Type": "text/csv",
-              "Content-Disposition": `attachment; filename="${fileName}"`,
+        execute: Effect.gen(function* () {
+          const totalAttempts = yield* Activity.CurrentAttempt;
+          if (totalAttempts >= 3) {
+            return yield* new TooManyAttemptsError({
+              message: `Typebot lookup failed after ${totalAttempts} attempts`,
+            });
+          }
+          const typebotService = yield* TypebotService;
+          const typebot = yield* typebotService.findUnique({
+            where: {
+              id: payload.typebotId,
+              isArchived: false,
             },
-          })
-          .pipe(
-            Effect.tapError((error) => Effect.logError(error)),
-            Effect.mapError(
-              (error) =>
-                new S3UploadError({
-                  message:
-                    error instanceof Error ? error.message : "Unknown error",
-                }),
+            select: {
+              id: true,
+              name: true,
+              publicId: true,
+              version: true,
+              groups: true,
+              variables: true,
+              workspaceId: true,
+              resultsTablePreferences: true,
+              resultsExportVersion: yield* fileDeletionSchema,
+            },
+          });
+
+          if (!typebot) return yield* new TypebotNotFoundError();
+
+          if (Number(typebot.version) < 6)
+            return yield* new TypebotVersionTooLowError();
+
+          return {
+            ...typebot,
+            groups: parseGroups(typebot.groups, {
+              typebotVersion: typebot.version,
+            }),
+          };
+        }).pipe(
+          Effect.tapError((error) => Effect.logError(error)),
+          Activity.retry({
+            times: 3,
+          }),
+        ),
+      });
+
+      const fileName = getExportFileName(
+        {
+          id: payload.typebotId,
+          name: typebot.name,
+          publicId: typebot.publicId,
+        },
+        payload.timeFilter,
+      );
+
+      const version = typebot.resultsExportVersion ?? null;
+      const s3Key = `private/tmp/workspaces/${typebot.workspaceId}/typebots/${typebot.id}/results-exports/${version ? `${version}--` : ""}${fileName}`;
+
+      yield* Activity.make({
+        name: "ExportResultsToS3",
+        error: Schema.Union([
+          PrismaConnectionError,
+          Schema.instanceOf(PlatformError),
+          TooManyAttemptsError,
+          RedisConfigError,
+          ProgressReporterError,
+          S3UploadError,
+        ]),
+        success: Schema.Struct({
+          totalRowsExported: Schema.Number,
+        }),
+        execute: Effect.gen(function* () {
+          const totalAttempts = yield* Activity.CurrentAttempt;
+          if (totalAttempts > 2) {
+            return yield* new TooManyAttemptsError({
+              message: `ExportResultsToS3 failed after ${totalAttempts} attempts`,
+            });
+          }
+
+          const service = yield* TypebotService;
+          const getCurrentVersion = () =>
+            Effect.gen(function* () {
+              const migrated = yield* fileDeletionSchema;
+              if (!migrated && version) return null;
+              return yield* service.findUnique({
+                where: {
+                  id: typebot.id,
+                  workspaceId: typebot.workspaceId,
+                  isArchived: false,
+                  resultsExportVersion: migrated ? version : undefined,
+                },
+                select: { id: true },
+              });
+            });
+          // GetTypebot may have been replayed from an earlier workflow run.
+          // Revalidate inside the retried activity before generating any bytes.
+          if (!(yield* getCurrentVersion()))
+            return yield* new S3UploadError({
+              message: "Results changed before export",
+            });
+
+          const { csvStream, totalRowsExportedRef } =
+            yield* streamResultsToCsvV2(typebot, {
+              includeDeletedBlocks: payload.includeDeletedBlocks,
+              timeFilter: payload.timeFilter,
+              timeZone: payload.timeZone,
+            });
+
+          const s3UploadClient = yield* S3UploadClient;
+
+          yield* s3UploadClient
+            .uploadObject({
+              key: s3Key,
+              body: csvStream,
+              metadata: {
+                "Content-Type": "text/csv",
+                "Cache-Control": "no-store",
+                "Content-Disposition": `attachment; filename="${fileName}"`,
+              },
+            })
+            .pipe(
+              Effect.tapError((error) => Effect.logError(error)),
+              Effect.mapError(
+                (error) =>
+                  new S3UploadError({
+                    message:
+                      error instanceof Error ? error.message : "Unknown error",
+                  }),
+              ),
+            );
+
+          if (!(yield* getCurrentVersion())) {
+            if (
+              !isFileDeletionOnHold(typebot.workspaceId) &&
+              (yield* fileDeletionSchema)
+            )
+              yield* s3UploadClient.removeObject(s3Key).pipe(
+                Effect.mapError(
+                  () =>
+                    new S3UploadError({
+                      message: "Invalidated export cleanup failed",
+                    }),
+                ),
+              );
+            return yield* new S3UploadError({
+              message: "Results changed during export",
+            });
+          }
+          const totalRowsExported = yield* Ref.get(totalRowsExportedRef);
+
+          return { totalRowsExported };
+        }).pipe(
+          Effect.provide(
+            ProgressReporterRedisLayer.pipe(
+              Layer.provide(Layer.succeed(WorkflowId, payload.id)),
             ),
-          );
+          ),
+          Effect.tapError((error) => Effect.logError(error)),
+          Activity.retry({
+            times: 2,
+          }),
+        ),
+      });
 
-        const totalRowsExported = yield* Ref.get(totalRowsExportedRef);
+      const fileUrl = new URL(`/api/s3/${s3Key}`, nextAuthUrl);
 
-        return { totalRowsExported };
-      }).pipe(
-        Effect.provide(
-          ProgressReporterRedisLayer.pipe(
-            Layer.provide(Layer.succeed(WorkflowId, payload.id)),
+      return {
+        fileUrl,
+        typebotName: typebot.name,
+      };
+    },
+    (effect, payload) =>
+      effect.pipe(
+        Effect.tapCause((cause) =>
+          Effect.logError("Export results workflow failed", cause).pipe(
+            Effect.annotateLogs({
+              workflowId: payload.id,
+              typebotId: payload.typebotId,
+            }),
           ),
         ),
-        Effect.tapError((error) => Effect.logError(error)),
-        Activity.retry({
-          times: 2,
-        }),
+        Effect.tapError((error) =>
+          reportWorkflowFailureToSentry(error, {
+            rpc: "StartExportResultsWorkflow",
+            workflow: "ExportResultsWorkflow",
+            workflowId: payload.id,
+            typebotId: payload.typebotId,
+          }),
+        ),
       ),
-    });
-
-    const fileUrl = new URL(`/api/s3/${s3Key}`, nextAuthUrl);
-
-    return {
-      fileUrl,
-      typebotName: typebot.name,
-    };
-  }),
+  ),
 );
 
 export const SendExportToEmailWorkflow = Workflow.make({
@@ -346,6 +417,7 @@ class WorkflowId extends ServiceMap.Service<WorkflowId, string>()(
 ) {}
 
 export const EXPORT_PROGRESS_CHANNEL_PREFIX = "export-progress-";
+const EXPORT_PROGRESS_EXPIRATION_SECONDS = 24 * 60 * 60;
 
 export const ProgressReporterRedisLayer = Layer.unwrap(
   Effect.gen(function* () {
@@ -357,9 +429,10 @@ export const ProgressReporterRedisLayer = Layer.unwrap(
       ProgressReporter.of({
         report: (progress) =>
           redis
-            .publish(
+            .set(
               `${EXPORT_PROGRESS_CHANNEL_PREFIX}${exportId}`,
               progress.toString(),
+              EXPORT_PROGRESS_EXPIRATION_SECONDS,
             )
             .pipe(
               Effect.mapError(

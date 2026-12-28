@@ -1,12 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Readable, Transform } from "node:stream";
-import { env } from "@typebot.io/env";
+import { getSigningSecret } from "@typebot.io/env/getSigningSecret";
 import { z } from "zod";
 import { getObjectStorage } from "./getObjectStorage";
 import { parseS3PublicBaseUrl } from "./parseS3PublicBaseUrl";
+import { resolveUploadContentHeaders } from "./resolveUploadContentHeaders";
 
 const uploadUrlExpiresInMs = 10 * 60 * 1000;
-const cacheControl = "public, max-age=86400";
 
 const signedUploadPayloadSchema = z.object({
   filePath: z
@@ -29,7 +29,6 @@ type GenerateSignedUploadProxyUrlProps = {
   baseUrl: string;
   filePath: string;
   fileType: string;
-  contentDisposition?: string;
   maxFileSize?: number;
 };
 
@@ -46,13 +45,13 @@ export const generateSignedUploadProxyUrl = ({
   baseUrl,
   filePath,
   fileType,
-  contentDisposition,
   maxFileSize,
 }: GenerateSignedUploadProxyUrlProps) => {
+  const contentHeaders = resolveUploadContentHeaders(fileType);
   const token = createSignedUploadProxyToken({
     filePath,
-    fileType,
-    contentDisposition,
+    fileType: contentHeaders["Content-Type"],
+    contentDisposition: contentHeaders["Content-Disposition"],
     maxFileSize,
     expiresAt: Date.now() + uploadUrlExpiresInMs,
   });
@@ -61,7 +60,7 @@ export const generateSignedUploadProxyUrl = ({
     presignedUrl: `${baseUrl.replace(/\/$/, "")}/api/uploads/${encodeURIComponent(token)}`,
     formData: {},
     fileUrl: `${parseS3PublicBaseUrl()}/${filePath}`,
-    fileType,
+    fileType: contentHeaders["Content-Type"],
     maxFileSize,
   };
 };
@@ -69,9 +68,11 @@ export const generateSignedUploadProxyUrl = ({
 export const uploadFileFromSignedUploadProxyToken = async ({
   token,
   request,
+  withOwner,
 }: {
   token: string;
   request: Request;
+  withOwner: (key: string, upload: () => Promise<void>) => Promise<void>;
 }) => {
   const payload = verifySignedUploadProxyToken(token);
   if (Date.now() > payload.expiresAt)
@@ -80,7 +81,9 @@ export const uploadFileFromSignedUploadProxyToken = async ({
   if (request.method !== "PUT")
     throw new SignedUploadProxyError("Method not allowed", 405);
 
-  await uploadRawRequest({ request, payload });
+  await withOwner(payload.filePath, () =>
+    uploadRawRequest({ request, payload }),
+  );
 };
 
 const createSignedUploadProxyToken = (payload: SignedUploadPayload) => {
@@ -168,7 +171,11 @@ const uploadObject = async ({
       size,
       headers: {
         contentType: payload.fileType,
-        cacheControl,
+        cacheControl:
+          payload.filePath.startsWith("public/tmp/") ||
+          payload.filePath.includes("/results/")
+            ? "no-store"
+            : "public, max-age=86400",
         contentDisposition: payload.contentDisposition,
       },
     });
@@ -223,6 +230,6 @@ const parseContentLength = (contentLength: string | null) => {
 };
 
 const signPayload = (encodedPayload: string) =>
-  createHmac("sha256", env.ENCRYPTION_SECRET)
+  createHmac("sha256", getSigningSecret("UPLOAD_SIGNING_SECRET"))
     .update(encodedPayload)
     .digest("base64url");

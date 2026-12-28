@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
+    "test": "SKIP_ENV_CHECK=true DATABASE_URL=postgresql://localhost:1/test bun test",
     "build": "bun build src/index.ts --target bun --outdir dist --external react-dom/server"
   },
   "nx": {
@@ -47,6 +48,7 @@
     "@typebot.io/telemetry": "workspace:*",
     "@typebot.io/typebot": "workspace:*",
     "@typebot.io/user": "workspace:*",
+    "@typebot.io/workspaces": "workspace:*",
     "effect": "4.0.0-beta.38"
   },
   "devDependencies": {

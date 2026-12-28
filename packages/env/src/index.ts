@@ -66,7 +66,32 @@ const baseEnv = {
       .string()
       .url()
       .refine((url) => url.startsWith("postgres") || url.startsWith("mysql")),
-    ENCRYPTION_SECRET: z.string().length(32),
+    ENCRYPTION_SECRET: z.string().length(32).optional(),
+    CREDENTIALS_PHASE: z.enum(["prepare", "active", "retired"]).optional(),
+    CREDENTIALS_KEY_1: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    AUTH_SESSION_SECRET: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    SHEETS_STATE_SECRET: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    UPLOAD_SIGNING_SECRET: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    WHATSAPP_MEDIA_SECRET: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    WHATSAPP_VERIFY_TOKEN: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     EMAIL_UNSUBSCRIBE_SECRET: z.string().min(1).optional(),
     NEXTAUTH_URL: z.preprocess(
       guessNextAuthUrlForVercelPreview,
@@ -248,6 +273,7 @@ const customOAuthEnv = {
       .default("openid profile email"),
     CUSTOM_OAUTH_CLIENT_ID: z.string().min(1).optional(),
     CUSTOM_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
+    CUSTOM_OAUTH_USE_USERINFO: boolean.optional().default(false),
     CUSTOM_OAUTH_WELL_KNOWN_URL: z.string().url().optional(),
     CUSTOM_OAUTH_USER_ID_PATH: z.string().min(1).optional().default("id"),
     CUSTOM_OAUTH_USER_EMAIL_PATH: z.string().min(1).optional().default("email"),
@@ -325,6 +351,12 @@ const s3Env = {
     S3_ENDPOINT: z.string().min(1).optional(),
     S3_SSL: boolean.optional().default(true),
     S3_REGION: z.string().min(1).optional(),
+    S3_FILE_DELETION_HOLD_WORKSPACE_IDS: z.string().optional(),
+    S3_CLEANUP_ENDPOINT: z.string().min(1).optional(),
+    S3_CLEANUP_ACCESS_KEY: z.string().min(1).optional(),
+    S3_CLEANUP_SECRET_KEY: z.string().min(1).optional(),
+    S3_CLEANUP_BUCKET: z.string().min(1).optional(),
+    S3_CLEANUP_REGION: z.string().min(1).optional(),
     S3_PUBLIC_CUSTOM_DOMAIN: z.string().url().optional(),
   },
 };
@@ -418,12 +450,6 @@ const whatsAppEnv = {
     META_SYSTEM_USER_TOKEN: z.string().min(1).optional(),
     WHATSAPP_PREVIEW_FROM_PHONE_NUMBER_ID: z.string().min(1).optional(),
     WHATSAPP_PREVIEW_APP_SECRET: z.string().min(1).optional(),
-    WHATSAPP_PREVIEW_TEMPLATE_NAME: z.string().min(1).optional(),
-    WHATSAPP_PREVIEW_TEMPLATE_LANG: z
-      .string()
-      .min(1)
-      .optional()
-      .default("en_US"),
     WHATSAPP_CLOUD_API_URL: z
       .string()
       .url()

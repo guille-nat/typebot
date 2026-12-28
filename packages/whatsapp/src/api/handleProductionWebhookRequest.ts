@@ -2,17 +2,18 @@ import { ORPCError } from "@orpc/server";
 import * as Sentry from "@sentry/nextjs";
 import { decrypt } from "@typebot.io/credentials/decrypt";
 import { getCredentials } from "@typebot.io/credentials/getCredentials";
-import { whatsAppCredentialsDataSchema } from "@typebot.io/credentials/schemas";
+import { storedWhatsAppCredentialsDataSchema } from "@typebot.io/credentials/schemas";
 import { parseUnknownError } from "@typebot.io/lib/parseUnknownError";
+import { isDefined } from "@typebot.io/lib/utils";
 import { after } from "next/server";
 import { z } from "zod";
 import {
   dialog360WebhookSecretHeaderName,
   WEBHOOK_SUCCESS_MESSAGE,
-  WHATSAPP_SESSION_ID_PREFIX,
 } from "../constants";
 import { extractErrorsFromEntry } from "../extractErrorsFromEntry";
 import { forwardWhatsAppWebhooks } from "../forwardWhatsAppWebhooks";
+import { getWhatsAppProductionSessionId } from "../getWhatsAppProductionSessionId";
 import { groupIncomingWebhookEntriesPerUser } from "../groupIncomingWebhookEntriesPerUser";
 import { resumeWhatsAppFlow } from "../resumeWhatsAppFlow";
 import { whatsAppWebhookRequestBodySchema } from "../schemas";
@@ -46,7 +47,9 @@ export const handleProductionWebhookRequest = async ({
     workspaceId,
   });
 
-  if (credentialsData?.provider === "360dialog") {
+  // Connections saved before the secret became mandatory stay accepted until
+  // their owner adds one.
+  if (credentialsData.provider === "360dialog") {
     if (
       credentialsData.webhookSecret &&
       !verifyWhatsAppWebhookSecret({
@@ -58,7 +61,7 @@ export const handleProductionWebhookRequest = async ({
         message: "Invalid WhatsApp webhook secret",
       });
   } else if (
-    credentialsData?.appSecret &&
+    credentialsData.appSecret &&
     !verifyWhatsAppWebhookSignature({
       appSecret: credentialsData.appSecret,
       rawBody: body,
@@ -80,6 +83,11 @@ export const handleProductionWebhookRequest = async ({
   }
 
   const incomingMessagesDetails = groupIncomingWebhookEntriesPerUser(entry);
+  // Unknown for 360dialog connections whose API key was never replaced.
+  const connectionPhoneNumberId =
+    credentialsData.provider === "360dialog"
+      ? credentialsData.dialogPhoneNumberId
+      : credentialsData.phoneNumberId;
 
   // Allows us to process the event in the background and return the response right away
   // because WhatsApp expects a response in less than 3 seconds
@@ -96,14 +104,27 @@ export const handleProductionWebhookRequest = async ({
           phoneNumberId,
           fromMap,
         ] of incomingMessagesDetails.entries()) {
+          if (
+            isDefined(connectionPhoneNumberId) &&
+            phoneNumberId !== connectionPhoneNumberId
+          ) {
+            console.log(
+              "Phone number ID is not the connection phone number ID",
+            );
+            continue;
+          }
           for (const [from, parsedEntries] of fromMap.entries()) {
             try {
               await resumeWhatsAppFlow({
                 receivedMessages: parsedEntries.map(
                   (parsedEntry) => parsedEntry.receivedMessages,
                 ),
-                sessionId: `${WHATSAPP_SESSION_ID_PREFIX}${phoneNumberId}-${from}`,
-                phoneNumberId,
+                sessionId: await getWhatsAppProductionSessionId({
+                  workspaceId,
+                  credentialsId,
+                  phoneNumberId,
+                  from,
+                }),
                 credentialsId,
                 credentialsData,
                 workspaceId,
@@ -156,14 +177,14 @@ const getWhatsAppCredentialsData = async ({
   workspaceId: string;
 }) => {
   const credentials = await getCredentials(credentialsId, workspaceId);
-  if (!credentials) return;
+  if (credentials?.type !== "whatsApp")
+    throw new ORPCError("NOT_FOUND", {
+      message: "WhatsApp credentials not found",
+    });
 
-  const parsedData = whatsAppCredentialsDataSchema.safeParse(
+  return storedWhatsAppCredentialsDataSchema.parse(
     await decrypt(credentials.data, credentials.iv),
   );
-  if (!parsedData.success) return;
-
-  return parsedData.data;
 };
 
 const parseWebhookBody = (body: string) => {

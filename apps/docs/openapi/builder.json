@@ -640,11 +640,18 @@
                                       "voice": {
                                         "enum": [
                                           "alloy",
+                                          "ash",
+                                          "ballad",
+                                          "coral",
                                           "echo",
+                                          "sage",
+                                          "shimmer",
+                                          "verse",
+                                          "marin",
+                                          "cedar",
                                           "fable",
-                                          "onyx",
                                           "nova",
-                                          "shimmer"
+                                          "onyx"
                                         ],
                                         "type": "string"
                                       },
@@ -2301,11 +2308,18 @@
                                       "voice": {
                                         "enum": [
                                           "alloy",
+                                          "ash",
+                                          "ballad",
+                                          "coral",
                                           "echo",
+                                          "sage",
+                                          "shimmer",
+                                          "verse",
+                                          "marin",
+                                          "cedar",
                                           "fable",
-                                          "onyx",
                                           "nova",
-                                          "shimmer"
+                                          "onyx"
                                         ],
                                         "type": "string"
                                       },
@@ -6271,11 +6285,18 @@
           "voice": {
             "enum": [
               "alloy",
+              "ash",
+              "ballad",
+              "coral",
               "echo",
+              "sage",
+              "shimmer",
+              "verse",
+              "marin",
+              "cedar",
               "fable",
-              "onyx",
               "nova",
-              "shimmer"
+              "onyx"
             ],
             "type": "string"
           },
@@ -11956,6 +11977,9 @@
                 "$ref": "#/components/schemas/SendFeedEvent"
               },
               {
+                "$ref": "#/components/schemas/SendChatMessage"
+              },
+              {
                 "type": "object",
                 "properties": {
                   "credentialsId": {
@@ -12437,6 +12461,47 @@
                 "item": {
                   "enum": [
                     "Event ID"
+                  ],
+                  "type": "string"
+                },
+                "variableId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "SendChatMessage": {
+        "type": "object",
+        "properties": {
+          "credentialsId": {
+            "type": "string"
+          },
+          "action": {
+            "const": "Send Chat Message"
+          },
+          "userIds": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "unfurlLinks": {
+            "type": "boolean"
+          },
+          "responseMapping": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "item": {
+                  "enum": [
+                    "Sent count",
+                    "Failed user IDs"
                   ],
                   "type": "string"
                 },
@@ -21952,11 +22017,18 @@
                                       "voice": {
                                         "enum": [
                                           "alloy",
+                                          "ash",
+                                          "ballad",
+                                          "coral",
                                           "echo",
+                                          "sage",
+                                          "shimmer",
+                                          "verse",
+                                          "marin",
+                                          "cedar",
                                           "fable",
-                                          "onyx",
                                           "nova",
-                                          "shimmer"
+                                          "onyx"
                                         ],
                                         "type": "string"
                                       },
@@ -24514,6 +24586,7 @@
                                                       {},
                                                       {},
                                                       {},
+                                                      {},
                                                       {}
                                                     ]
                                                   }
@@ -24937,7 +25010,6 @@
           {
             "name": "timeFilter",
             "in": "query",
-            "required": false,
             "schema": {
               "enum": [
                 "today",
@@ -24957,7 +25029,6 @@
           {
             "name": "timeZone",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string"
             },
@@ -25370,7 +25441,6 @@
           {
             "name": "timeFilter",
             "in": "query",
-            "required": false,
             "schema": {
               "enum": [
                 "today",
@@ -25390,7 +25460,6 @@
           {
             "name": "timeZone",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string"
             },
@@ -25823,7 +25892,6 @@
                     ]
                   }
                 },
-                "required": [],
                 "additionalProperties": false
               }
             }
@@ -27576,8 +27644,7 @@
                   "icon": {
                     "type": "string"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -27944,18 +28011,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -29483,11 +29538,18 @@
                                                   "voice": {
                                                     "enum": [
                                                       "alloy",
+                                                      "ash",
+                                                      "ballad",
+                                                      "coral",
                                                       "echo",
+                                                      "sage",
+                                                      "shimmer",
+                                                      "verse",
+                                                      "marin",
+                                                      "cedar",
                                                       "fable",
-                                                      "onyx",
                                                       "nova",
-                                                      "shimmer"
+                                                      "onyx"
                                                     ],
                                                     "type": "string"
                                                   },
@@ -31772,11 +31834,18 @@
                                                     "voice": {
                                                       "enum": [
                                                         "alloy",
+                                                        "ash",
+                                                        "ballad",
+                                                        "coral",
                                                         "echo",
+                                                        "sage",
+                                                        "shimmer",
+                                                        "verse",
+                                                        "marin",
+                                                        "cedar",
                                                         "fable",
-                                                        "onyx",
                                                         "nova",
-                                                        "shimmer"
+                                                        "onyx"
                                                       ],
                                                       "type": "string"
                                                     },
@@ -32652,6 +32721,9 @@
                                                   "required": [
                                                     "action"
                                                   ]
+                                                },
+                                                {
+                                                  "$ref": "#/components/schemas/SendChatMessage"
                                                 },
                                                 {
                                                   "type": "object",
@@ -33931,6 +34003,16 @@
                           "id": {
                             "type": "string"
                           },
+                          "publicId": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "spaceId": {
                             "anyOf": [
                               {
@@ -33962,6 +34044,7 @@
                           "name",
                           "icon",
                           "id",
+                          "publicId",
                           "spaceId",
                           "createdAt",
                           "accessRight"
@@ -34304,7 +34387,6 @@
           {
             "name": "migrateToLatestVersion",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "boolean",
               "default": false,
@@ -35645,6 +35727,9 @@
                                                         "pushNotification": {},
                                                         "responseMapping": {}
                                                       }
+                                                    },
+                                                    {
+                                                      "$ref": "#/components/schemas/SendChatMessage"
                                                     },
                                                     {
                                                       "type": "object",
@@ -43237,11 +43322,18 @@
                                                     "voice": {
                                                       "enum": [
                                                         "alloy",
+                                                        "ash",
+                                                        "ballad",
+                                                        "coral",
                                                         "echo",
+                                                        "sage",
+                                                        "shimmer",
+                                                        "verse",
+                                                        "marin",
+                                                        "cedar",
                                                         "fable",
-                                                        "onyx",
                                                         "nova",
-                                                        "shimmer"
+                                                        "onyx"
                                                       ],
                                                       "type": "string"
                                                     },
@@ -44117,6 +44209,9 @@
                                                   "required": [
                                                     "action"
                                                   ]
+                                                },
+                                                {
+                                                  "$ref": "#/components/schemas/SendChatMessage"
                                                 },
                                                 {
                                                   "type": "object",
@@ -45355,18 +45450,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -45712,18 +45795,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -46090,18 +46161,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -46449,7 +46508,6 @@
           {
             "name": "migrateToLatestVersion",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "boolean",
               "default": false,
@@ -47630,6 +47688,9 @@
                                                             "pushNotification": {},
                                                             "responseMapping": {}
                                                           }
+                                                        },
+                                                        {
+                                                          "$ref": "#/components/schemas/SendChatMessage"
                                                         },
                                                         {
                                                           "type": "object",
@@ -55070,11 +55131,18 @@
                                                     "voice": {
                                                       "enum": [
                                                         "alloy",
+                                                        "ash",
+                                                        "ballad",
+                                                        "coral",
                                                         "echo",
+                                                        "sage",
+                                                        "shimmer",
+                                                        "verse",
+                                                        "marin",
+                                                        "cedar",
                                                         "fable",
-                                                        "onyx",
                                                         "nova",
-                                                        "shimmer"
+                                                        "onyx"
                                                       ],
                                                       "type": "string"
                                                     },
@@ -55950,6 +56018,9 @@
                                                   "required": [
                                                     "action"
                                                   ]
+                                                },
+                                                {
+                                                  "$ref": "#/components/schemas/SendChatMessage"
                                                 },
                                                 {
                                                   "type": "object",
@@ -58309,18 +58380,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -58679,7 +58738,6 @@
           {
             "name": "limit",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "number",
               "minimum": 1,
@@ -58692,7 +58750,6 @@
           {
             "name": "cursor",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "number"
             },
@@ -58702,7 +58759,6 @@
           {
             "name": "timeFilter",
             "in": "query",
-            "required": false,
             "schema": {
               "enum": [
                 "today",
@@ -58722,7 +58778,6 @@
           {
             "name": "timeZone",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string"
             },
@@ -59207,25 +59262,29 @@
               "type": "string",
               "description": "[Where to find my bot's ID?](../how-to#how-to-find-my-typebotid)"
             }
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "resultIds": {
-                    "type": "string",
-                    "description": "Comma separated list of ids. If not provided, all results will be deleted. ⚠️"
-                  }
-                },
-                "required": []
-              }
+          },
+          {
+            "name": "resultIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma separated list of the result IDs to delete. Required unless `deleteAll` is `true`."
+            }
+          },
+          {
+            "name": "deleteAll",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                true
+              ],
+              "description": "Set to `true` to delete all the results of the bot. ⚠️ Can't be combined with `resultIds`."
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -63278,26 +63337,16 @@
             "schema": {
               "type": "string"
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "workspaceId": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "workspaceId"
-                ]
-              }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -65257,26 +65306,16 @@
             "schema": {
               "type": "string"
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "workspaceId": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "workspaceId"
-                ]
-              }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -66768,7 +66807,7 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -66776,7 +66815,7 @@
                 "properties": {
                   "to": {
                     "type": "string",
-                    "minLength": 1
+                    "description": "No longer supported: the preview starts on the phone that sends the message prefilled in `startUrl`."
                   },
                   "startFrom": {
                     "anyOf": [
@@ -66812,10 +66851,7 @@
                       }
                     ]
                   }
-                },
-                "required": [
-                  "to"
-                ]
+                }
               }
             }
           }
@@ -66828,12 +66864,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "message": {
-                      "type": "string"
+                    "startUrl": {
+                      "type": "string",
+                      "description": "Opens WhatsApp with a prefilled message. The preview starts on the phone that sends it. Valid for 24 hours; sending the message again restarts the preview."
                     }
                   },
                   "required": [
-                    "message"
+                    "startUrl"
                   ]
                 }
               }
@@ -67164,7 +67201,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^\\d+(\\.[A-Za-z0-9]+)?$"
             }
           }
         ],
@@ -67178,6 +67216,12 @@
                 },
                 "required": true
               },
+              "content-disposition": {
+                "schema": {
+                  "const": "attachment"
+                },
+                "required": false
+              },
               "cache-control": {
                 "schema": {
                   "type": "string"
@@ -67185,13 +67229,7 @@
                 "required": true
               }
             },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "not": {}
-                }
-              }
-            }
+            "content": {}
           },
           "400": {
             "description": "400",
@@ -67518,8 +67556,19 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^\\d+(\\.[A-Za-z0-9]+)?$"
             }
+          },
+          {
+            "name": "signature",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "allowEmptyValue": true,
+            "allowReserved": true
           }
         ],
         "responses": {
@@ -67532,6 +67581,12 @@
                 },
                 "required": true
               },
+              "content-disposition": {
+                "schema": {
+                  "const": "attachment"
+                },
+                "required": false
+              },
               "cache-control": {
                 "schema": {
                   "type": "string"
@@ -67539,13 +67594,7 @@
                 "required": true
               }
             },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "not": {}
-                }
-              }
-            }
+            "content": {}
           },
           "400": {
             "description": "400",
@@ -68679,26 +68728,16 @@
             "schema": {
               "type": "string"
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "workspaceId": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "workspaceId"
-                ]
-              }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -71195,389 +71234,35 @@
                             "type": "string",
                             "format": "date-time",
                             "x-native-type": "date"
+                          },
+                          "status": {
+                            "enum": [
+                              "active",
+                              "revoked"
+                            ],
+                            "type": "string"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "createdAt"
+                          "createdAt",
+                          "status"
                         ]
                       }
+                    },
+                    "issuance": {
+                      "enum": [
+                        "available",
+                        "paused",
+                        "signInRequired"
+                      ],
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "apiTokens"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "400",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": true
-                        },
-                        "code": {
-                          "const": "BAD_REQUEST"
-                        },
-                        "status": {
-                          "const": 400
-                        },
-                        "message": {
-                          "type": "string",
-                          "default": "Bad Request"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": false
-                        },
-                        "code": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "number"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "401",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": true
-                        },
-                        "code": {
-                          "const": "UNAUTHORIZED"
-                        },
-                        "status": {
-                          "const": 401
-                        },
-                        "message": {
-                          "type": "string",
-                          "default": "Unauthorized"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": false
-                        },
-                        "code": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "number"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "403",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": true
-                        },
-                        "code": {
-                          "const": "FORBIDDEN"
-                        },
-                        "status": {
-                          "const": 403
-                        },
-                        "message": {
-                          "type": "string",
-                          "default": "Forbidden"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": false
-                        },
-                        "code": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "number"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "404",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": true
-                        },
-                        "code": {
-                          "const": "NOT_FOUND"
-                        },
-                        "status": {
-                          "const": 404
-                        },
-                        "message": {
-                          "type": "string",
-                          "default": "Not Found"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": false
-                        },
-                        "code": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "number"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "500",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": true
-                        },
-                        "code": {
-                          "const": "INTERNAL_SERVER_ERROR"
-                        },
-                        "status": {
-                          "const": 500
-                        },
-                        "message": {
-                          "type": "string",
-                          "default": "Internal Server Error"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "defined": {
-                          "const": false
-                        },
-                        "code": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "number"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": [
-                        "defined",
-                        "code",
-                        "status",
-                        "message"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Authorization": []
-          }
-        ]
-      },
-      "post": {
-        "operationId": "user-createApiToken",
-        "tags": [
-          "User"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "apiToken": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "createdAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "x-native-type": "date"
-                        },
-                        "token": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name",
-                        "createdAt",
-                        "token"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "apiToken"
+                    "apiTokens",
+                    "issuance"
                   ]
                 }
               }
@@ -71907,18 +71592,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {},
-                "required": []
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
@@ -71941,9 +71614,6 @@
                           "format": "date-time",
                           "x-native-type": "date"
                         },
-                        "token": {
-                          "type": "string"
-                        },
                         "ownerId": {
                           "type": "string"
                         }
@@ -71952,7 +71622,6 @@
                         "id",
                         "name",
                         "createdAt",
-                        "token",
                         "ownerId"
                       ]
                     }
@@ -72598,11 +72267,7 @@
       "post": {
         "operationId": "httpRequestSpecMocks.mirrorBody",
         "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {}
-            }
-          }
+          "content": {}
         },
         "responses": {
           "200": {
@@ -74016,7 +73681,17 @@
           {
             "name": "code",
             "in": "query",
-            "required": true,
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "allowEmptyValue": true,
+            "allowReserved": true
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             },
@@ -74826,8 +74501,7 @@
                     "type": "string",
                     "default": "richText"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -76914,8 +76588,7 @@
                     "type": "string",
                     "default": "richText"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -79584,8 +79257,7 @@
                     "type": "string",
                     "default": "richText"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -82119,7 +81791,6 @@
           {
             "name": "clientId",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string"
             },
@@ -82129,7 +81800,6 @@
           {
             "name": "state",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string"
             },

@@ -1,45 +1,39 @@
+import { parseUploadPathSegment } from "./createUploadFilePath";
 import { getObjectStorage } from "./getObjectStorage";
 import { isS3Configured } from "./isS3Configured";
 
-export const replaceTypebotUploadUrlsWithNewIds = async <
-  T extends Partial<{
-    id: string;
-    workspaceId: string;
-  }>,
->({
+type TypebotUploadsLocation = { workspaceId: string; typebotId: string };
+
+// `source` must come from a typebot the caller has already been authorized to
+// read: every object listed under it is copied to `target`.
+export const replaceTypebotUploadUrlsWithNewIds = async <T>({
   typebot,
-  newTypebotId,
-  newWorkspaceId,
+  source,
+  target,
 }: {
   typebot: T;
-  newTypebotId: string;
-  newWorkspaceId: string;
+  source: TypebotUploadsLocation | undefined;
+  target: TypebotUploadsLocation;
 }): Promise<{
   typebot: T;
   filesToCopy: { oldName: string; newName: string }[];
 }> => {
-  if (!typebot.id || !typebot.workspaceId || !isS3Configured())
+  if (!source || !isS3Configured())
     return {
       typebot,
       filesToCopy: [],
     };
+  const sourcePrefix = getTypebotUploadsPrefix(source);
+  const targetPrefix = getTypebotUploadsPrefix(target);
   let stringifiedTypebot = JSON.stringify(typebot);
-  const typebotFolderPrefix = `public/workspaces/${typebot.workspaceId}/typebots/${typebot.id}/`;
 
   const filesToCopy: { oldName: string; newName: string }[] = [];
-  for await (const object of getObjectStorage().listObjects(
-    typebotFolderPrefix,
-  )) {
-    if (!isTypebotFileOrBlockFile(object.key.slice(typebotFolderPrefix.length)))
-      continue;
-    const newFileName = object.key
-      .replace(typebot.id, newTypebotId)
-      .replace(typebot.workspaceId, newWorkspaceId);
-    filesToCopy.push({
-      oldName: object.key,
-      newName: newFileName,
-    });
-    stringifiedTypebot = stringifiedTypebot.replaceAll(object.key, newFileName);
+  for await (const { key } of getObjectStorage().listObjects(sourcePrefix)) {
+    const relativeKey = key.slice(sourcePrefix.length);
+    if (!isTypebotFileOrBlockFile(relativeKey)) continue;
+    const newName = `${targetPrefix}${relativeKey}`;
+    filesToCopy.push({ oldName: key, newName });
+    stringifiedTypebot = stringifiedTypebot.replaceAll(key, newName);
   }
 
   return {
@@ -48,8 +42,14 @@ export const replaceTypebotUploadUrlsWithNewIds = async <
   };
 };
 
-// Keeps files stored directly in the typebot folder and files nested in a
-// "blocks/" folder, skipping other folders such as results.
+const getTypebotUploadsPrefix = ({
+  workspaceId,
+  typebotId,
+}: TypebotUploadsLocation) =>
+  `public/workspaces/${parseUploadPathSegment(workspaceId)}/typebots/${parseUploadPathSegment(typebotId)}/`;
+
+// Only bot assets are copied: other folders, like respondent uploads under
+// `results/`, stay with the source bot.
 const isTypebotFileOrBlockFile = (relativeKey: string) => {
   const [firstSegment, ...nestedSegments] = relativeKey.split("/");
   return nestedSegments.length === 0 || `${firstSegment}/`.endsWith("blocks/");

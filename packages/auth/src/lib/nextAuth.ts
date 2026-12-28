@@ -1,4 +1,5 @@
 import { env } from "@typebot.io/env";
+import { getSigningSecret } from "@typebot.io/env/getSigningSecret";
 import { datesAreOnSameDay } from "@typebot.io/lib/datesAreOnSameDay";
 import { getIp } from "@typebot.io/lib/getIp";
 import { isDefined } from "@typebot.io/lib/utils";
@@ -16,8 +17,9 @@ import NextAuth, { type NextAuthResult } from "next-auth";
 import { accountHasRequiredOAuthGroups } from "../helpers/accountHasRequiredOAuthGroups";
 import { createAuthPrismaAdapter } from "../helpers/createAuthPrismaAdapter";
 import { isEmailLegit } from "../helpers/emailValidation";
-import { getSharedAuthCookieDomain } from "../helpers/getSharedAuthCookieDomain";
 import { getNewUserInvitations } from "../helpers/getNewUserInvitations";
+import { getSharedAuthCookieDomain } from "../helpers/getSharedAuthCookieDomain";
+import { isEmailDeclaredUnverified } from "../helpers/isEmailDeclaredUnverified";
 import oneMinRateLimiter from "./oneMinRateLimiter";
 import { providers } from "./providers";
 
@@ -32,7 +34,9 @@ const isSecure =
 
 // Required for Builder (typebot.*) + Viewer (bot.*) to share the same NextAuth session.
 // NOTE: Do NOT set this for localhost dev.
-const sharedCookieDomain = getSharedAuthCookieDomain(env.NEXTAUTH_URL);
+const sharedCookieDomain = isSecure
+  ? getSharedAuthCookieDomain(env.NEXTAUTH_URL)
+  : undefined;
 
 const crossOriginCookies = isSecure
   ? {
@@ -99,7 +103,7 @@ const crossOriginCookies = isSecure
 
 const nextAuth = NextAuth((req) => ({
   adapter: createAuthPrismaAdapter(prisma),
-  secret: env.ENCRYPTION_SECRET,
+  secret: getSigningSecret("AUTH_SESSION_SECRET"),
   providers,
   trustHost: env.VERCEL_GIT_COMMIT_SHA ? undefined : true,
   ...(crossOriginCookies ? { cookies: crossOriginCookies } : {}),
@@ -160,9 +164,13 @@ const nextAuth = NextAuth((req) => ({
       ...session,
       user: clientUserSchema.parse(user),
     }),
-    signIn: async ({ account, user, email }) => {
+    signIn: async ({ account, user, email, profile }) => {
       if (!account) return false;
-      const isNewUser = !("createdAt" in user && isDefined(user.createdAt));
+      // On SSO, Auth.js passes the stored user only when this provider account
+      // is already linked.
+      const isStoredUser = "createdAt" in user && isDefined(user.createdAt);
+      if (!isStoredUser && isEmailDeclaredUnverified(account, profile))
+        return "/signin?error=email-not-verified";
       if (user.email && email?.verificationRequest) {
         const ip = req
           ? getIp({
@@ -178,7 +186,7 @@ const nextAuth = NextAuth((req) => ({
       }
       if (
         env.DISABLE_SIGNUP &&
-        isNewUser &&
+        !isStoredUser &&
         user.email &&
         !env.ADMIN_EMAIL?.includes(user.email)
       ) {

@@ -17,7 +17,7 @@ const openAIBaseOptionsSchema = z.object({
 
 const initialOptionsSchema = z
   .object({
-    task: z.undefined(),
+    task: z.undefined().optional(),
   })
   .merge(openAIBaseOptionsSchema);
 
@@ -132,6 +132,7 @@ export const openAICredentialsSchema = z
     type: z.literal("openai"),
     data: z.object({
       apiKey: z.string(),
+      baseUrl: z.string().optional(),
     }),
   })
   .merge(

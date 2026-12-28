@@ -14,14 +14,13 @@
   "nx": {
     "targets": {
       "test": {
-        "executor": "@nx/vitest:test",
+        "executor": "nx:run-commands",
         "outputs": [
-          "{options.reportsDirectory}"
+          "{projectRoot}/test-output/vitest/coverage"
         ],
         "options": {
-          "configFile": "{projectRoot}/vitest.config.mts",
-          "project": "@typebot.io/whatsapp",
-          "reportsDirectory": "{projectRoot}/../../coverage/packages/whatsapp"
+          "cwd": ".",
+          "command": "vitest run --project=@typebot.io/whatsapp"
         }
       }
     }
@@ -47,7 +46,9 @@
     "@typebot.io/config": "workspace:*",
     "ky": "^1.2.4",
     "@typebot.io/runtime-session-store": "workspace:*",
-    "zod": "^4.3.5"
+    "@typebot.io/workspaces": "workspace:*",
+    "zod": "^4.3.5",
+    "effect": "4.0.0-beta.38"
   },
   "devDependencies": {
     "vite-tsconfig-paths": "^6.1.1",

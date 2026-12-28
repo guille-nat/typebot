@@ -10,12 +10,13 @@ import {
   WorkflowsDatabaseConfig,
   WorkflowsServerConfig,
 } from "@typebot.io/config";
-import { RPC_SECRET_HEADER_KEY } from "@typebot.io/config/constants";
 import { NodemailerClientLayer } from "@typebot.io/lib/nodemailer/NodemailerClient";
 import { RedisClientLayer } from "@typebot.io/lib/redis/RedisClient";
+import { removeWorkspaceObjectsOrThrow } from "@typebot.io/lib/s3/removeObjectsRecursively";
 import { S3UploadClientLayer } from "@typebot.io/lib/s3/S3UploadClient";
 import prisma from "@typebot.io/prisma";
 import { PrismaClientService, PrismaService } from "@typebot.io/prisma/effect";
+import { retryFileDeletions } from "@typebot.io/results/retryFileDeletions";
 import { ResultsServiceLayer } from "@typebot.io/results/services/ResultsService";
 import {
   ExportResultsWorkflowLayer,
@@ -23,8 +24,9 @@ import {
   SendExportToEmailWorkflowLayer,
 } from "@typebot.io/results/workflows/exportResultsWorkflow";
 import {
-  executeExportResultsWorkflowHandler,
+  getExportResultsWorkflowStatusHandler,
   ResultsWorkflowsRpc,
+  startExportResultsWorkflowHandler,
 } from "@typebot.io/results/workflows/rpc";
 import { createTelemetryLayer } from "@typebot.io/telemetry/createTelemetryLayer";
 import {
@@ -37,15 +39,14 @@ import {
   StartUserOnboardingWorkflow,
   StartUserOnboardingWorkflowLayer,
 } from "@typebot.io/user/workflows/startUserOnboardingWorkflow";
-import { Effect, Equivalence, Layer, Redacted, Stream } from "effect";
-import { ClusterWorkflowEngine } from "effect/unstable/cluster";
-import {
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/unstable/http";
-import { RpcSerialization, RpcServer } from "effect/unstable/rpc";
+import { deleteWorkspaceWorkflowLayer } from "@typebot.io/workspaces/workflows/deleteWorkspaceWorkflowLayer";
+import { WorkspaceDeletionDispatcher } from "@typebot.io/workspaces/workflows/dispatchPendingWorkspaceDeletions";
+import { requestSubscriptionCancellation } from "@typebot.io/workspaces/workflows/requestSubscriptionCancellation";
+import { WorkspacesWorkflowsRpcLayer } from "@typebot.io/workspaces/workflows/rpc";
+import { Effect, Layer, Schedule } from "effect";
+import { ClusterWorkflowEngine, Singleton } from "effect/unstable/cluster";
 import { reportFatalCauseToSentry } from "./reportFatalCauseToSentry";
+import { WorkflowsHttpServer } from "./WorkflowsHttpServer";
 
 const WorkflowEngineLayer = ClusterWorkflowEngine.layer.pipe(
   Layer.provideMerge(BunClusterSocket.layer()),
@@ -62,6 +63,10 @@ const WorkflowEngineLayer = ClusterWorkflowEngine.layer.pipe(
 );
 
 const WorkflowLayer = Layer.mergeAll(
+  deleteWorkspaceWorkflowLayer({
+    cancelSubscriptions: requestSubscriptionCancellation,
+    removeObjects: removeWorkspaceObjectsOrThrow,
+  }),
   ExportResultsWorkflowLayer,
   SendExportToEmailWorkflowLayer,
   StartUserOnboardingWorkflowLayer,
@@ -72,50 +77,20 @@ const PrismaLayer = Layer.provide(
   Layer.succeed(PrismaClientService, prisma),
 );
 
-const AuthMiddleware = HttpRouter.middleware(
-  Effect.gen(function* () {
-    const { rpcSecret: expectedRpcSecret } = yield* WorkflowsServerConfig;
-
-    return Effect.fn(function* (httpEffect) {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const rpcSecret = Redacted.make(request.headers[RPC_SECRET_HEADER_KEY]);
-
-      if (
-        !rpcSecret ||
-        !Redacted.makeEquivalence(Equivalence.String)(
-          rpcSecret,
-          expectedRpcSecret,
-        )
-      ) {
-        return yield* HttpServerResponse.json(
-          {
-            error: "Unauthorized",
-            message: "Missing or invalid authorization header",
-          },
-          { status: 401 },
-        );
-      }
-
-      return yield* httpEffect;
-    });
-  }),
-).layer;
-
-const WorkflowsRpcGroup = ResultsWorkflowsRpc.merge(UsersWorkflowsRpc);
-
 const ResultsWorkflowsRpcLayer = ResultsWorkflowsRpc.toLayer(
   Effect.succeed({
-    ExecuteExportResultsWorkflow: (payload) =>
-      executeExportResultsWorkflowHandler(payload).pipe(
-        Stream.tapError((error) =>
+    StartExportResultsWorkflow: (payload) =>
+      startExportResultsWorkflowHandler(payload).pipe(
+        Effect.tapError((error) =>
           reportWorkflowFailureToSentry(error, {
-            rpc: "ExecuteExportResultsWorkflow",
+            rpc: "StartExportResultsWorkflow",
             workflow: "ExportResultsWorkflow",
             workflowId: payload.id,
             typebotId: payload.typebotId,
           }),
         ),
       ),
+    GetExportResultsWorkflowStatus: getExportResultsWorkflowStatusHandler,
     SendExportToEmail: (payload) =>
       SendExportToEmailWorkflow.execute(payload, {
         discard: true,
@@ -151,29 +126,23 @@ const UsersWorkflowsRpcLayer = UsersWorkflowsRpc.toLayer(
   }),
 );
 
-const WorkflowsRpcRouterLayer = RpcServer.layerHttp({
-  group: WorkflowsRpcGroup,
-  path: "/rpc",
-  protocol: "http",
-}).pipe(
+const fileDeletionDispatcher = Singleton.make(
+  "RetryFileDeletions",
+  Effect.tryPromise(() => retryFileDeletions()).pipe(
+    Effect.catchCause(() => Effect.logError("File deletion retry failed")),
+    Effect.repeat(Schedule.spaced("1 minute")),
+    Effect.asVoid,
+  ),
+);
+
+const Main = Layer.mergeAll(
+  WorkflowsHttpServer,
+  WorkspaceDeletionDispatcher,
+  fileDeletionDispatcher,
+).pipe(
+  Layer.provide(WorkspacesWorkflowsRpcLayer),
   Layer.provide(ResultsWorkflowsRpcLayer),
   Layer.provide(UsersWorkflowsRpcLayer),
-  Layer.provide(AuthMiddleware),
-  Layer.provide(RpcSerialization.layerNdjson),
-);
-
-const HealthRoute = HttpRouter.add(
-  "GET",
-  "/healthz",
-  HttpServerResponse.json({
-    status: "ok",
-    timestamp: new Date().toISOString(),
-  }),
-);
-
-const Routes = Layer.mergeAll(HealthRoute, WorkflowsRpcRouterLayer);
-
-const Main = HttpRouter.serve(Routes).pipe(
   Layer.provide(WorkflowLayer),
   Layer.provide(ResultsServiceLayer),
   Layer.provide(TypebotServiceLayer),

@@ -1,7 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { createId } from "@paralleldrive/cuid2";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { whatsAppCredentialsDataSchema } from "@typebot.io/credentials/schemas";
 import { env } from "@typebot.io/env";
 import { parseUnknownClientError } from "@typebot.io/lib/parseUnknownClientError";
 import { isEmpty, isNotEmpty } from "@typebot.io/lib/utils";
@@ -26,6 +25,7 @@ import { TextLink } from "@/components/TextLink";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
 import { orpc, orpcClient, queryClient } from "@/lib/queryClient";
 import { toast } from "@/lib/toast";
+import { useWhatsAppConnection } from "./useWhatsAppConnection";
 
 const metaSteps = [
   { title: "Requirements" },
@@ -41,8 +41,6 @@ type Props = {
   onClose: () => void;
   onNewCredentials: (id: string) => void;
 };
-
-const credentialsId = createId();
 
 export const WhatsAppCredentialsDialog = ({
   isOpen,
@@ -82,6 +80,8 @@ export const WhatsAppCreateDialogBody = ({
   const [systemUserAccessToken, setSystemUserAccessToken] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [apiKey, setApiKey] = useState("");
+  // Generated client-side because the webhook URL shown in the wizard needs it before the credentials exist
+  const [credentialsId, setCredentialsId] = useState(createId);
   const [webhookSecret, setWebhookSecret] = useState(createId);
   const [wabaId, setWabaId] = useState("");
   const [phoneNumberId, setPhoneNumberId] = useState("");
@@ -114,7 +114,7 @@ export const WhatsAppCreateDialogBody = ({
     orpc.whatsApp.getSystemTokenInfo.queryOptions({
       input: {
         token: systemUserAccessToken,
-        appSecret: appSecret || undefined,
+        appSecret,
       },
       enabled: isNotEmpty(systemUserAccessToken) && activeStep > 1,
     }),
@@ -124,6 +124,7 @@ export const WhatsAppCreateDialogBody = ({
     setActiveStep(0);
     setSystemUserAccessToken("");
     setAppSecret("");
+    setCredentialsId(createId());
     setWebhookSecret(createId());
     setWabaId("");
     setPhoneNumberId("");
@@ -137,7 +138,7 @@ export const WhatsAppCreateDialogBody = ({
       try {
         await orpcClient.whatsApp.setupMetaWebhook({
           systemToken: systemUserAccessToken,
-          appSecret: appSecret || undefined,
+          appSecret,
           wabaId,
           phoneNumberId,
           subscribe: true,
@@ -161,7 +162,7 @@ export const WhatsAppCreateDialogBody = ({
             systemUserAccessToken,
             wabaId,
             phoneNumberId,
-            appSecret: appSecret || undefined,
+            appSecret,
           },
         },
       });
@@ -176,7 +177,7 @@ export const WhatsAppCreateDialogBody = ({
           data: {
             provider: "360dialog",
             apiKey,
-            webhookSecret: webhookSecret || undefined,
+            webhookSecret,
           },
         },
       });
@@ -189,7 +190,7 @@ export const WhatsAppCreateDialogBody = ({
       const { expiresAt, scopes } =
         await orpcClient.whatsApp.getSystemTokenInfo({
           token: systemUserAccessToken,
-          appSecret: appSecret || undefined,
+          appSecret,
         });
       if (expiresAt !== 0) {
         toast({
@@ -228,7 +229,7 @@ export const WhatsAppCreateDialogBody = ({
     try {
       const { name } = await orpcClient.whatsApp.setupMetaWebhook({
         systemToken: systemUserAccessToken,
-        appSecret: appSecret || undefined,
+        appSecret,
         wabaId,
         phoneNumberId,
         subscribe: false,
@@ -401,11 +402,13 @@ export const WhatsAppCreateDialogBody = ({
               isCreating ||
               (provider === "meta" &&
                 activeStep === 1 &&
-                isEmpty(systemUserAccessToken)) ||
+                (isEmpty(appSecret) || isEmpty(systemUserAccessToken))) ||
               (provider === "meta" &&
                 activeStep === 2 &&
                 (isEmpty(wabaId) || isEmpty(phoneNumberId))) ||
-              (provider === "360dialog" && activeStep === 0 && isEmpty(apiKey))
+              (provider === "360dialog" &&
+                activeStep === 0 &&
+                (isEmpty(apiKey) || isEmpty(webhookSecret)))
             }
           >
             {activeStep === steps.length - 1 ? "Submit" : "Continue"}
@@ -655,198 +658,164 @@ export const WhatsAppUpdateDialogBody = ({
   onUpdate: () => void;
 }) => {
   const { workspace } = useWorkspace();
-  const [appSecret, setAppSecret] = useState<string>();
-  const [webhookSecret, setWebhookSecret] = useState<string>();
+  const [accessKey, setAccessKey] = useState("");
+  const [secret, setSecret] = useState("");
   const [wabaId, setWabaId] = useState<string>();
-  const [isValidatingCredentials, setIsValidatingCredentials] = useState(false);
-
-  const { data: existingCredentials } = useQuery(
-    orpc.credentials.getCredentials.queryOptions({
-      input:
-        scope === "workspace"
-          ? {
-              scope: "workspace",
-              workspaceId: workspace?.id ?? "",
-              credentialsId,
-            }
-          : {
-              scope: "user",
-              credentialsId,
-            },
-      enabled: scope === "user" || !!workspace?.id,
-    }),
-  );
-
-  const { mutate: updateCredentials, isPending } = useMutation(
-    orpc.credentials.updateCredentials.mutationOptions({
+  const { name, connection, isUnavailable } = useWhatsAppConnection({
+    credentialsId,
+    scope,
+  });
+  const { mutate, isPending } = useMutation(
+    orpc.credentials.updateWhatsAppCredentials.mutationOptions({
       onError: (err) => {
-        toast({
-          description: err.message,
-        });
+        toast({ description: err.message });
       },
       onSuccess: () => {
+        queryClient.invalidateQueries({
+          queryKey: orpc.credentials.getCredentials.key(),
+        });
         onUpdate();
       },
     }),
   );
-
-  const parsedCredentialsData = whatsAppCredentialsDataSchema.safeParse(
-    existingCredentials?.data,
-  );
-  const whatsAppCredentialsData = parsedCredentialsData.success
-    ? parsedCredentialsData.data
-    : undefined;
-  const isMetaCredentials =
-    whatsAppCredentialsData && whatsAppCredentialsData.provider !== "360dialog";
-  const isDialog360Credentials =
-    whatsAppCredentialsData?.provider === "360dialog";
-  const wabaIdValue =
-    wabaId ?? (isMetaCredentials ? (whatsAppCredentialsData.wabaId ?? "") : "");
-  const appSecretValue =
-    appSecret ??
-    (isMetaCredentials ? (whatsAppCredentialsData.appSecret ?? "") : "");
-  const webhookSecretValue =
-    webhookSecret ??
-    (isDialog360Credentials
-      ? (whatsAppCredentialsData.webhookSecret ?? "")
-      : "");
-
-  const updateWhatsAppCredentials = async () => {
-    if (!existingCredentials || !whatsAppCredentialsData) return;
-    const nextCredentialsData =
-      whatsAppCredentialsData.provider === "360dialog"
+  if (!connection)
+    return (
+      <Dialog.Popup>
+        <Dialog.Title>Update WhatsApp connection</Dialog.Title>
+        <Dialog.CloseButton />
+        <p>
+          {isUnavailable
+            ? "Could not load this connection. Reopen it and try again."
+            : "Loading…"}
+        </p>
+      </Dialog.Popup>
+    );
+  const update = () => {
+    if (scope === "workspace" && !workspace?.id) return;
+    mutate({
+      ...(scope === "user"
+        ? { scope }
+        : { scope, workspaceId: workspace?.id ?? "" }),
+      credentialsId,
+      version: connection.version,
+      changes: isMeta
         ? {
-            ...whatsAppCredentialsData,
-            webhookSecret:
-              (webhookSecret === undefined
-                ? whatsAppCredentialsData.webhookSecret
-                : webhookSecret) || undefined,
+            provider: "meta",
+            systemUserAccessToken: accessKey.trim() || undefined,
+            appSecret: updatedSecret,
+            wabaId: changedWabaId,
           }
         : {
-            ...whatsAppCredentialsData,
-            wabaId:
-              (wabaId === undefined
-                ? whatsAppCredentialsData.wabaId
-                : wabaId) || undefined,
-            appSecret:
-              (appSecret === undefined
-                ? whatsAppCredentialsData.appSecret
-                : appSecret) || undefined,
-          };
-
-    if (
-      nextCredentialsData.provider !== "360dialog" &&
-      (nextCredentialsData.appSecret || nextCredentialsData.wabaId)
-    ) {
-      setIsValidatingCredentials(true);
-      try {
-        if (nextCredentialsData.wabaId)
-          await orpcClient.whatsApp.setupMetaWebhook({
-            systemToken: nextCredentialsData.systemUserAccessToken,
-            appSecret: nextCredentialsData.appSecret,
-            wabaId: nextCredentialsData.wabaId,
-            phoneNumberId: nextCredentialsData.phoneNumberId,
-            subscribe: true,
-          });
-        else
-          await orpcClient.whatsApp.getSystemTokenInfo({
-            token: nextCredentialsData.systemUserAccessToken,
-            appSecret: nextCredentialsData.appSecret,
-          });
-      } catch (err) {
-        toast(await parseUnknownClientError({ err }));
-        return;
-      } finally {
-        setIsValidatingCredentials(false);
-      }
-    }
-
-    if (scope === "workspace") {
-      if (!workspace?.id) return;
-      updateCredentials({
-        scope: "workspace",
-        workspaceId: workspace.id,
-        credentialsId,
-        credentials: {
-          type: "whatsApp",
-          name: existingCredentials.name,
-          data: nextCredentialsData,
-        },
-      });
-      return;
-    }
-
-    updateCredentials({
-      scope: "user",
-      credentialsId,
-      credentials: {
-        type: "whatsApp",
-        name: existingCredentials.name,
-        data: nextCredentialsData,
-      },
+            provider: "360dialog",
+            apiKey: accessKey.trim() || undefined,
+            webhookSecret: updatedSecret,
+          },
     });
   };
-
+  const isMeta = connection.provider === "meta";
+  const updatedSecret = secret.trim() || undefined;
+  const changedWabaId =
+    wabaId !== undefined && wabaId !== (connection.wabaId ?? "")
+      ? wabaId || null
+      : undefined;
+  const viewerUrl =
+    env.NEXT_PUBLIC_VIEWER_URL?.at(1) ?? env.NEXT_PUBLIC_VIEWER_URL?.[0];
+  const webhookUrl =
+    scope === "workspace" && workspace?.id && viewerUrl
+      ? `${viewerUrl}/api/v1/workspaces/${workspace.id}/whatsapp/${credentialsId}/webhook`
+      : undefined;
   return (
     <Dialog.Popup className="max-w-xl">
-      <Dialog.Title>Update WhatsApp credentials</Dialog.Title>
-      {isDialog360Credentials ? (
-        <Field.Root>
-          <Field.Label>Webhook secret</Field.Label>
-          <SecretInput
-            value={webhookSecretValue}
-            onValueChange={(value) => setWebhookSecret(value.trim())}
-          />
-          <Field.Description>
-            <p>
-              When set, incoming 360Dialog webhook payloads must include the{" "}
-              <code>{dialog360WebhookSecretHeaderName}</code> header with this
-              value.
-            </p>
-          </Field.Description>
-        </Field.Root>
-      ) : (
-        <div className="flex flex-col gap-4">
-          <Field.Root>
-            <Field.Label>WhatsApp Business Account ID</Field.Label>
-            <Input
-              value={wabaIdValue}
-              onValueChange={(value) => setWabaId(value.trim())}
-            />
-            <Field.Description>
-              <p>
-                When set, Typebot verifies that this WABA contains the phone
-                number and subscribes the Meta app to its webhooks.
-              </p>
-            </Field.Description>
-          </Field.Root>
-          <Field.Root>
-            <Field.Label>App secret</Field.Label>
-            <Input
-              type="password"
-              value={appSecretValue}
-              onValueChange={(value) => setAppSecret(value.trim())}
-            />
-            <Field.Description>
-              <p>
-                When set, incoming Meta webhook payloads are verified with the{" "}
-                <code>x-hub-signature-256</code> header.
-              </p>
-            </Field.Description>
-          </Field.Root>
+      <Dialog.Title>Update WhatsApp connection</Dialog.Title>
+      <Dialog.CloseButton />
+      <p className="text-gray-11">
+        {isMeta ? "Meta" : "360dialog"} · {name}
+      </p>
+      <Field.Root>
+        <Field.Label>
+          {isMeta ? "System User Access Token" : "360dialog API key"}
+        </Field.Label>
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Leave blank to keep current value"
+          value={accessKey}
+          onValueChange={setAccessKey}
+        />
+        <Field.Description>
+          {isMeta
+            ? "Use a new token for this phone number. Your bots will use it automatically."
+            : "Use a key for this phone number. Generating a new key removes its webhook in 360dialog."}
+        </Field.Description>
+      </Field.Root>
+      {!isMeta && (
+        <div className="flex flex-col gap-2 text-sm">
+          <p>
+            In 360dialog Hub, open Channels → WhatsApp → Webhooks. Restore the
+            webhook URL and enable message events to receive messages again.
+          </p>
+          {webhookUrl && <CopyInput value={webhookUrl} />}
         </div>
       )}
+      {isMeta && (
+        <Field.Root>
+          <Field.Label>WhatsApp Business Account ID</Field.Label>
+          <Input
+            value={wabaId ?? connection.wabaId ?? ""}
+            onValueChange={(value) => setWabaId(value.trim())}
+          />
+          <Field.Description>
+            Setting a new ID subscribes your Meta app to that account’s
+            webhooks.
+          </Field.Description>
+        </Field.Root>
+      )}
+      <Field.Root>
+        <Field.Label>{isMeta ? "App secret" : "Webhook secret"}</Field.Label>
+        <Input
+          type="password"
+          autoComplete="new-password"
+          value={secret}
+          placeholder={
+            connection.hasSecret
+              ? "Leave blank to keep current value"
+              : undefined
+          }
+          onValueChange={setSecret}
+        />
+        <Field.Description>
+          {isMeta ? (
+            <>
+              Verifies incoming messages. Find it in Meta under{" "}
+              <code>App settings → Basic</code>.
+            </>
+          ) : connection.hasSecret ? (
+            <>
+              Set <code>{dialog360WebhookSecretHeaderName}</code> to the same
+              value in 360dialog. If you lost the secret, set a new one in both
+              places.
+            </>
+          ) : (
+            <>
+              Choose a value and set it as the{" "}
+              <code>{dialog360WebhookSecretHeaderName}</code> header in
+              360dialog first, then save it here to verify incoming messages.
+            </>
+          )}
+        </Field.Description>
+      </Field.Root>
       <Dialog.Footer>
         <Button
           type="button"
           disabled={
-            (!isMetaCredentials && !isDialog360Credentials) ||
             isPending ||
-            isValidatingCredentials
+            (!accessKey.trim() &&
+              updatedSecret === undefined &&
+              changedWabaId === undefined)
           }
-          onClick={updateWhatsAppCredentials}
+          onClick={update}
         >
-          {isValidatingCredentials ? "Validating..." : "Update"}
+          {isPending ? "Verifying…" : "Update"}
         </Button>
       </Dialog.Footer>
     </Dialog.Popup>

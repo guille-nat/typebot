@@ -8,20 +8,44 @@ export const credentialsBaseSchema = z.object({
   iv: z.string(),
 });
 
+const metaWhatsAppCredentialsDataSchema = z.object({
+  provider: z.literal("meta").optional(),
+  systemUserAccessToken: z.string(),
+  wabaId: z.string().optional(),
+  phoneNumberId: z.string(),
+  appSecret: z.string().optional(),
+});
+
+const dialog360WhatsAppCredentialsDataSchema = z.object({
+  provider: z.literal("360dialog"),
+  apiKey: z.string(),
+  webhookSecret: z.string().optional(),
+});
+
+// Connections saved before the secret became mandatory may not have one.
 export const whatsAppCredentialsDataSchema = z.union([
-  z.object({
-    provider: z.literal("meta").optional(),
-    systemUserAccessToken: z.string(),
-    wabaId: z.string().optional(),
-    phoneNumberId: z.string(),
-    appSecret: z.string().optional(),
+  metaWhatsAppCredentialsDataSchema,
+  dialog360WhatsAppCredentialsDataSchema,
+]);
+
+const requiredSecretSchema = z.string().trim().min(1);
+
+const creatableWhatsAppCredentialsDataSchema = z.union([
+  metaWhatsAppCredentialsDataSchema.extend({
+    appSecret: requiredSecretSchema,
   }),
-  z.object({
-    provider: z.literal("360dialog"),
-    apiKey: z.string(),
-    webhookSecret: z.string().optional(),
+  dialog360WhatsAppCredentialsDataSchema.extend({
+    webhookSecret: requiredSecretSchema,
   }),
 ]);
+
+// This provider identity is verified server-side and must never be accepted on creation.
+export const storedWhatsAppCredentialsDataSchema =
+  whatsAppCredentialsDataSchema.and(
+    z.object({
+      dialogPhoneNumberId: z.string().min(1).optional(),
+    }),
+  );
 
 export const whatsAppCredentialsSchema = z
   .object({
@@ -30,6 +54,11 @@ export const whatsAppCredentialsSchema = z
   })
   .merge(credentialsBaseSchema);
 export type WhatsAppCredentials = z.infer<typeof whatsAppCredentialsSchema>;
+
+export const creatableWhatsAppCredentialsSchema =
+  whatsAppCredentialsSchema.extend({
+    data: creatableWhatsAppCredentialsDataSchema,
+  });
 
 export const stripeCredentialsSchema = z
   .object({
@@ -93,22 +122,21 @@ export const httpProxyCredentialsSchema = z
   .merge(credentialsBaseSchema);
 export type HttpProxyCredentials = z.infer<typeof httpProxyCredentialsSchema>;
 
-export const creatableCredentialsSchemas = [
+const credentialsSchema = z.discriminatedUnion("type", [
   smtpCredentialsSchema,
   googleSheetsCredentialsSchema,
   stripeCredentialsSchema,
   whatsAppCredentialsSchema,
-] as const;
-
-const credentialsSchema = z.discriminatedUnion("type", [
-  ...creatableCredentialsSchemas,
   httpProxyCredentialsSchema,
   ...Object.values(forgedCredentialsSchemas),
 ]);
 export type Credentials = z.infer<typeof credentialsSchema>;
 
 const creatableCredentials = z.discriminatedUnion("type", [
-  ...creatableCredentialsSchemas,
+  smtpCredentialsSchema,
+  googleSheetsCredentialsSchema,
+  stripeCredentialsSchema,
+  creatableWhatsAppCredentialsSchema,
   ...Object.values(forgedCredentialsSchemas),
 ]);
 export type CreatableCredentials = z.infer<typeof creatableCredentials>;

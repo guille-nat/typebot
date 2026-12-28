@@ -1,3 +1,4 @@
+import { documentInputAsQuery } from "@typebot.io/config/orpc/builder/documentInputAsQuery";
 import { authenticatedProcedure } from "@typebot.io/config/orpc/builder/middlewares";
 import { logSchema } from "@typebot.io/logs/schemas";
 import { resultWithAnswersSchema } from "@typebot.io/results/schemas/results";
@@ -6,6 +7,10 @@ import {
   deleteResultsInputSchema,
   handleDeleteResults,
 } from "./handleDeleteResults";
+import {
+  getExportJobStatusInputSchema,
+  handleGetExportJobStatus,
+} from "./handleGetExportJobStatus";
 import { getResultInputSchema, handleGetResult } from "./handleGetResult";
 import {
   getResultBlockFileInputSchema,
@@ -25,9 +30,9 @@ import {
   handleGetResultTranscript,
 } from "./handleGetResultTranscript";
 import {
-  handleStreamExportJob,
-  streamExportJobInputSchema,
-} from "./handleStreamExportJob";
+  handleStartExportJob,
+  startExportJobInputSchema,
+} from "./handleStartExportJob";
 import {
   handleTriggerSendExportResultsToEmail,
   triggerSendExportResultsToEmailInputSchema,
@@ -111,6 +116,7 @@ export const resultsRouter = {
       operationId: "results-deleteResults",
       summary: "Delete results",
       tags: ["Results"],
+      spec: documentInputAsQuery,
     })
     .input(deleteResultsInputSchema)
     .output(z.void())
@@ -150,9 +156,13 @@ export const resultsRouter = {
     )
     .handler(handleGetResultBlockFile),
 
-  streamExportJob: authenticatedProcedure
-    .input(streamExportJobInputSchema)
-    .handler(handleStreamExportJob),
+  startExportJob: authenticatedProcedure
+    .input(startExportJobInputSchema)
+    .handler(handleStartExportJob),
+
+  getExportJobStatus: authenticatedProcedure
+    .input(getExportJobStatusInputSchema)
+    .handler(handleGetExportJobStatus),
 
   triggerSendExportResultsToEmail: authenticatedProcedure
     .output(

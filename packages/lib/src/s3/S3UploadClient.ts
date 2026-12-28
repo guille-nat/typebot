@@ -26,6 +26,7 @@ type UploadBody = Buffer | Readable | Stream.Stream<Uint8Array, unknown>;
 export class S3UploadClient extends ServiceMap.Service<
   S3UploadClient,
   {
+    removeObject: (key: string) => Effect.Effect<void, S3ClientUploadError>;
     uploadObject: (params: {
       key: string;
       body: UploadBody;
@@ -39,9 +40,9 @@ export class S3UploadClient extends ServiceMap.Service<
       const s3EndpointOption = yield* Config.option(
         Config.string("S3_ENDPOINT"),
       );
-      const putObject = Option.isSome(s3EndpointOption)
-        ? yield* makeMinioPutObject(s3EndpointOption.value)
-        : yield* makeAzurePutObject;
+      const storageClient = Option.isSome(s3EndpointOption)
+        ? yield* makeMinioStorageClient(s3EndpointOption.value)
+        : yield* makeAzureStorageClient;
 
       const uploadObject = Effect.fn("S3UploadClient.uploadObject")(function* ({
         key,
@@ -55,7 +56,8 @@ export class S3UploadClient extends ServiceMap.Service<
         const readableBody = yield* toReadable(body);
 
         yield* Effect.tryPromise({
-          try: () => putObject({ key, body: readableBody, metadata }),
+          try: () =>
+            storageClient.putObject({ key, body: readableBody, metadata }),
           catch: (error) =>
             new S3ClientUploadError({
               message: formatUnknownError(error),
@@ -66,18 +68,29 @@ export class S3UploadClient extends ServiceMap.Service<
 
       return S3UploadClient.of({
         uploadObject,
+        removeObject: (key) =>
+          Effect.tryPromise({
+            try: () => storageClient.removeObject(key),
+            catch: () =>
+              new S3ClientUploadError({
+                message: "Could not remove invalidated export",
+              }),
+          }),
       });
     }),
   );
 }
 
-type PutObject = (params: {
-  key: string;
-  body: Buffer | Readable;
-  metadata?: Record<string, string>;
-}) => Promise<unknown>;
+type StorageClient = {
+  putObject: (params: {
+    key: string;
+    body: Buffer | Readable;
+    metadata?: Record<string, string>;
+  }) => Promise<unknown>;
+  removeObject: (key: string) => Promise<void>;
+};
 
-const makeMinioPutObject = (endpoint: string) =>
+const makeMinioStorageClient = (endpoint: string) =>
   Effect.gen(function* () {
     const accessKey = yield* Config.string("S3_ACCESS_KEY");
     const secretKey = yield* Config.redacted("S3_SECRET_KEY");
@@ -98,13 +111,16 @@ const makeMinioPutObject = (endpoint: string) =>
       region,
     });
 
-    const putObject: PutObject = ({ key, body, metadata }) =>
-      client.putObject(bucket, key, body, undefined, metadata);
+    const storageClient: StorageClient = {
+      putObject: ({ key, body, metadata }) =>
+        client.putObject(bucket, key, body, undefined, metadata),
+      removeObject: (key) => client.removeObject(bucket, key),
+    };
 
-    return putObject;
+    return storageClient;
   });
 
-const makeAzurePutObject = Effect.gen(function* () {
+const makeAzureStorageClient = Effect.gen(function* () {
   const accountName = yield* Config.string("AZURE_STORAGE_ACCOUNT_NAME");
   const accountKey = yield* Config.redacted("AZURE_STORAGE_ACCOUNT_KEY");
   const blobEndpointOption = yield* Config.option(
@@ -125,18 +141,21 @@ const makeAzurePutObject = Effect.gen(function* () {
     privateContainerName,
   });
 
-  const putObject: PutObject = ({ key, body, metadata }) =>
-    objectStorage.putObject({
-      key,
-      body,
-      headers: {
-        contentType: metadata?.["Content-Type"],
-        cacheControl: metadata?.["Cache-Control"],
-        contentDisposition: metadata?.["Content-Disposition"],
-      },
-    });
+  const storageClient: StorageClient = {
+    putObject: ({ key, body, metadata }) =>
+      objectStorage.putObject({
+        key,
+        body,
+        headers: {
+          contentType: metadata?.["Content-Type"],
+          cacheControl: metadata?.["Cache-Control"],
+          contentDisposition: metadata?.["Content-Disposition"],
+        },
+      }),
+    removeObject: objectStorage.removeObject,
+  };
 
-  return putObject;
+  return storageClient;
 });
 
 export const S3UploadClientLayer = S3UploadClient.layer;

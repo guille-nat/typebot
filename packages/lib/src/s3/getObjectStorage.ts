@@ -5,16 +5,8 @@ import { getStorageProvider } from "./getStorageProvider";
 import { initClient } from "./initClient";
 
 export const getObjectStorage = () => {
-  const storageProvider = getStorageProvider();
-
-  if (storageProvider === "s3")
-    return createMinioObjectStorage({
-      client: initClient(),
-      bucketName: env.S3_BUCKET,
-    });
-
   if (
-    storageProvider === "azure" &&
+    getStorageProvider() === "azure" &&
     env.AZURE_STORAGE_ACCOUNT_NAME &&
     env.AZURE_STORAGE_ACCOUNT_KEY
   )
@@ -26,7 +18,11 @@ export const getObjectStorage = () => {
       privateContainerName: env.AZURE_STORAGE_PRIVATE_CONTAINER,
     });
 
-  throw new Error(storageNotConfiguredMessage);
+  // initClient rejects a missing S3 configuration.
+  return createMinioObjectStorage({
+    client: initClient(),
+    bucketName: env.S3_BUCKET,
+  });
 };
 
 export const storageNotConfiguredMessage =

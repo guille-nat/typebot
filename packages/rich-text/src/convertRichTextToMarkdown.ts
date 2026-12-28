@@ -1,5 +1,10 @@
 import { BaseListPlugin } from "@platejs/list-classic";
-import { createSlateEditor, type Descendant, type Element } from "./plate";
+import {
+  createSlateEditor,
+  type Descendant,
+  type Element,
+  ElementApi,
+} from "./plate";
 import { plateCorePlugins } from "./plateCorePlugins";
 
 type Options = {
@@ -20,7 +25,7 @@ export const convertRichTextToMarkdown = (
 
   return editor.api.markdown
     .serialize({
-      value: richText,
+      value: normalizeLegacyElements(richText),
       preserveEmptyParagraphs: false,
       remarkStringifyOptions: {
         join: [
@@ -73,3 +78,14 @@ export const convertRichTextToMarkdown = (
 
 // Avoid any sort of escaping or sanitization.
 const textHandler = (node: any) => node.value;
+
+// The markdown serializer silently drops legacy paragraphs, typed "paragraph" or untyped.
+const normalizeLegacyElements = (elements: Descendant[]): Descendant[] =>
+  elements.map((element) => {
+    if (!ElementApi.isElement(element)) return element;
+    return {
+      ...element,
+      type: !element.type || element.type === "paragraph" ? "p" : element.type,
+      children: normalizeLegacyElements(element.children),
+    };
+  });

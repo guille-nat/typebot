@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
 import { call } from "@orpc/server";
 import { WorkspaceRole } from "@typebot.io/prisma/enum";
+import { Effect } from "effect";
 
 process.env.SKIP_ENV_CHECK = "true";
 process.env.ENCRYPTION_SECRET = "12345678901234567890123456789012";
@@ -8,6 +9,7 @@ process.env.NEXTAUTH_URL = "https://app.typebot.io";
 process.env.ADMIN_EMAIL = "admin@example.com";
 process.env.STRIPE_SECRET_KEY = "sk_test_local";
 process.env.META_SYSTEM_USER_TOKEN = "local-test-token";
+process.env.WHATSAPP_CLOUD_API_URL = "https://graph.facebook.com";
 
 // SKIP_ENV_CHECK bypasses env transformations, including the ADMIN_EMAIL array.
 mock.module("@typebot.io/env", () => ({
@@ -20,11 +22,13 @@ const workspaceUpdateMany = mock();
 const typebotFindFirst = mock();
 const resultCount = mock();
 const userCredentialsFindMany = mock();
+const credentialsFindFirst = mock();
 const getGoogleSpreadsheet = mock();
 const decrypt = mock();
 const decryptAndRefreshCredentialsData = mock();
 const downloadMedia = mock();
 const fetchItems = mock();
+const metaRequest = mock();
 
 mock.module("@typebot.io/prisma", () => ({
   default: {
@@ -36,6 +40,7 @@ mock.module("@typebot.io/prisma", () => ({
     typebot: { findFirst: typebotFindFirst },
     result: { count: resultCount },
     userCredentials: { findMany: userCredentialsFindMany },
+    credentials: { findFirst: credentialsFindFirst },
   },
 }));
 mock.module("@typebot.io/credentials/getGoogleSpreadsheet", () => ({
@@ -46,6 +51,9 @@ mock.module("@typebot.io/credentials/decryptAndRefreshCredentials", () => ({
   decryptAndRefreshCredentialsData,
 }));
 mock.module("@typebot.io/whatsapp/downloadMedia", () => ({ downloadMedia }));
+mock.module("@typebot.io/lib/ky", () => ({
+  ky: { get: () => ({ json: metaRequest }) },
+}));
 mock.module("@typebot.io/forge-repository/definitions", () => ({
   forgedBlocks: { openai: {} },
 }));
@@ -93,8 +101,22 @@ const { fetchSelectItems } = await import("../../forge/api/fetchSelectItems");
 const { handleGetWhatsAppMedia } = await import(
   "@typebot.io/whatsapp/api/handleGetWhatsAppMedia"
 );
-const { handleGetWhatsAppMediaPreview } = await import(
-  "@typebot.io/whatsapp/api/handleGetWhatsAppMediaPreview"
+const { getWhatsAppMediaPreviewInputSchema, handleGetWhatsAppMediaPreview } =
+  await import("@typebot.io/whatsapp/api/handleGetWhatsAppMediaPreview");
+const {
+  InvalidWhatsAppMediaIdError,
+  InvalidWhatsAppMediaResponseError,
+  WhatsAppMediaNotFoundError,
+  WhatsAppMediaRequestError,
+} = await import("@typebot.io/whatsapp/whatsAppMediaErrors");
+const { signWhatsAppPreviewMedia } = await import(
+  "@typebot.io/whatsapp/signWhatsAppPreviewMedia"
+);
+const { handleGetPhoneNumber } = await import(
+  "@typebot.io/whatsapp/api/handleGetPhoneNumber"
+);
+const { handleGetSystemTokenInfo } = await import(
+  "@typebot.io/whatsapp/api/handleGetSystemTokenInfo"
 );
 
 const user = { id: "guest-id", email: "guest@example.com" };
@@ -144,11 +166,13 @@ beforeEach(() => {
     typebotFindFirst,
     resultCount,
     userCredentialsFindMany,
+    credentialsFindFirst,
     getGoogleSpreadsheet,
     decrypt,
     decryptAndRefreshCredentialsData,
     downloadMedia,
     fetchItems,
+    metaRequest,
   ])
     fn.mockReset();
   workspaceFindFirst.mockResolvedValue(workspace);
@@ -352,7 +376,14 @@ describe.each([
   ["media", handleGetWhatsAppMedia],
   ["preview", handleGetWhatsAppMediaPreview],
 ])("WhatsApp %s", (_name, handle) => {
-  const mediaInput = { typebotId: "shared-bot-id", mediaId: "media-id.png" };
+  const mediaInput = {
+    typebotId: "shared-bot-id",
+    mediaId: "1234567890.png",
+    signature: signWhatsAppPreviewMedia({
+      typebotId: "shared-bot-id",
+      mediaId: "1234567890",
+    }),
+  };
   beforeEach(() => {
     typebotFindFirst.mockResolvedValue({
       whatsAppCredentialsId: "credential-id",
@@ -364,10 +395,12 @@ describe.each([
       systemUserAccessToken: "test",
       phoneNumberId: "test",
     });
-    downloadMedia.mockResolvedValue({
-      file: new Uint8Array([1, 2]),
-      mimeType: "image/png",
-    });
+    downloadMedia.mockReturnValue(
+      Effect.succeed({
+        file: new Uint8Array([1, 2]),
+        mimeType: "image/png",
+      }),
+    );
   });
   it("denies a guest on an unshared bot before decrypting or downloading", async () => {
     await expect(handle({ input: mediaInput, context })).rejects.toMatchObject({
@@ -431,5 +464,150 @@ describe.each([
       }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(typebotFindFirst.mock.calls[0]?.[0].select.settings).toBeUndefined();
+  });
+  it.each([
+    ["unknown media", new WhatsAppMediaNotFoundError(), "NOT_FOUND"],
+    [
+      "a response that is not a trusted media object",
+      new InvalidWhatsAppMediaResponseError({ message: "test" }),
+      "NOT_FOUND",
+    ],
+    ["an invalid media ID", new InvalidWhatsAppMediaIdError(), "BAD_REQUEST"],
+  ])("answers %s with a client error", async (_case, error, code) => {
+    typebotFindFirst.mockResolvedValue({
+      whatsAppCredentialsId: "credential-id",
+      collaborators: [{ userId: user.id, type: "READ" }],
+      workspace,
+    });
+    downloadMedia.mockReturnValue(Effect.fail(error));
+    await expect(handle({ input: mediaInput, context })).rejects.toMatchObject({
+      code,
+    });
+  });
+  it("keeps unexpected download failures as server errors", async () => {
+    typebotFindFirst.mockResolvedValue({
+      whatsAppCredentialsId: "credential-id",
+      collaborators: [{ userId: user.id, type: "READ" }],
+      workspace,
+    });
+    const unexpectedError = new WhatsAppMediaRequestError({
+      cause: new Error("Meta is down"),
+    });
+    downloadMedia.mockReturnValue(Effect.fail(unexpectedError));
+    await expect(handle({ input: mediaInput, context })).rejects.toBe(
+      unexpectedError,
+    );
+  });
+});
+
+describe("WhatsApp preview media signature", () => {
+  it("requires a signature in the link", () => {
+    expect(
+      getWhatsAppMediaPreviewInputSchema.safeParse({
+        typebotId: "shared-bot-id",
+        mediaId: "1234567890",
+      }).success,
+    ).toBe(false);
+  });
+  it.each([
+    ["that is empty", "1234567890", ""],
+    ["forged", "1234567890", "forged-signature"],
+    [
+      "issued for another media",
+      "1234567890",
+      signWhatsAppPreviewMedia({
+        typebotId: "shared-bot-id",
+        mediaId: "1111111111",
+      }),
+    ],
+    [
+      "issued for another typebot",
+      "1234567890",
+      signWhatsAppPreviewMedia({
+        typebotId: "other-bot-id",
+        mediaId: "1234567890",
+      }),
+    ],
+  ])("rejects a signature %s before any lookup or download", async (_case, mediaId, signature) => {
+    await expect(
+      handleGetWhatsAppMediaPreview({
+        input: { typebotId: "shared-bot-id", mediaId, signature },
+        context,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(typebotFindFirst).not.toHaveBeenCalled();
+    expect(downloadMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  [
+    "phone number",
+    (context: { user: { id: string; email: string } }) =>
+      handleGetPhoneNumber({
+        input: { credentialsId: "whatsapp-credential-id" },
+        context,
+      }),
+  ],
+  [
+    "system token info",
+    (context: { user: { id: string; email: string } }) =>
+      handleGetSystemTokenInfo({
+        input: { credentialsId: "whatsapp-credential-id" },
+        context,
+      }),
+  ],
+])("WhatsApp credential %s", (_name, read) => {
+  const mockCredentials = (members: typeof workspace.members) =>
+    credentialsFindFirst.mockResolvedValue({
+      name: "+33 6 00 00 00 00",
+      data: "encrypted",
+      iv: "iv",
+      workspace: { members },
+    });
+  beforeEach(() => {
+    mockCredentials(workspace.members);
+    decrypt.mockResolvedValue({
+      provider: "meta",
+      systemUserAccessToken: "test",
+      phoneNumberId: "test",
+    });
+    metaRequest.mockResolvedValue({
+      display_phone_number: "+33 6 00 00 00 00",
+      data: { app_id: "app", application: "App", expires_at: 0, scopes: [] },
+    });
+  });
+  it("denies guests before decrypting or calling Meta", async () => {
+    await expect(read(context)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(metaRequest).not.toHaveBeenCalled();
+  });
+  it("denies outsiders", async () => {
+    mockCredentials([{ userId: "other-id", role: WorkspaceRole.ADMIN }]);
+    await expect(read(context)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(decrypt).not.toHaveBeenCalled();
+  });
+  it.each([
+    WorkspaceRole.MEMBER,
+    WorkspaceRole.ADMIN,
+  ])("preserves %s access and selects roles", async (role) => {
+    mockCredentials([{ userId: user.id, role }]);
+    await expect(read(context)).resolves.toBeDefined();
+    expect(credentialsFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "whatsapp-credential-id", type: "whatsApp" },
+        select: expect.objectContaining({
+          workspace: {
+            select: { members: { select: { userId: true, role: true } } },
+          },
+        }),
+      }),
+    );
+  });
+  it("preserves instance administrator access", async () => {
+    mockCredentials([]);
+    await expect(
+      read({ user: { id: "admin-id", email: "admin@example.com" } }),
+    ).resolves.toBeDefined();
   });
 });
