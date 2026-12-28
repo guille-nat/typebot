@@ -101,18 +101,21 @@ export const executeHttpRequestBlock = async (
         })) as HttpRequest | null)
       : null);
   if (!httpRequest) return { outgoingEdgeId: block.outgoingEdgeId };
+  const isExecutedOnClient =
+    block.options?.isExecutedOnClient && !state.whatsApp;
   const parsedHttpRequest = await parseHttpRequestAttributes({
     httpRequest,
     isCustomBody: block.options?.isCustomBody,
     variables: state.typebotsQueue[0].typebot.variables,
     answers: state.typebotsQueue[0].answers,
     sessionStore,
-    proxy: block.options?.proxyCredentialsId
-      ? {
-          credentialsId: block.options.proxyCredentialsId,
-          workspaceId: state.workspaceId,
-        }
-      : undefined,
+    proxy:
+      block.options?.proxyCredentialsId && !isExecutedOnClient
+        ? {
+            credentialsId: block.options.proxyCredentialsId,
+            workspaceId: state.workspaceId,
+          }
+        : undefined,
   });
   if (!parsedHttpRequest) {
     logs.push({
@@ -121,7 +124,7 @@ export const executeHttpRequestBlock = async (
     });
     return { outgoingEdgeId: block.outgoingEdgeId, logs };
   }
-  if (block.options?.isExecutedOnClient && !state.whatsApp)
+  if (isExecutedOnClient)
     return {
       outgoingEdgeId: block.outgoingEdgeId,
       clientSideActions: [
@@ -212,17 +215,12 @@ export const parseHttpRequestAttributes = async ({
     answers,
     variables,
     isCustomBody,
+    sessionStore,
   });
   const method = httpRequest.method ?? defaultHttpRequestAttributes.method;
   const { data: body, isJson } =
     bodyContent && method !== HttpMethod.GET
-      ? safeJsonParse(
-          parseVariables(bodyContent, {
-            variables,
-            sessionStore,
-            isInsideJson: !checkIfBodyIsAVariable(bodyContent),
-          }),
-        )
+      ? safeJsonParse(bodyContent)
       : { data: undefined, isJson: false };
 
   const proxyCredentials = proxy
@@ -447,20 +445,26 @@ const getBodyContent = async ({
   answers,
   variables,
   isCustomBody,
+  sessionStore,
 }: {
   body?: string | null;
   answers: AnswerInSessionState[];
   variables: Variable[];
   isCustomBody?: boolean;
+  sessionStore: SessionStore;
 }): Promise<string | undefined> => {
-  return body === "{{state}}" || isEmpty(body) || isCustomBody !== true
-    ? JSON.stringify(
-        parseAnswers({
-          answers,
-          variables,
-        }),
-      )
-    : (body ?? undefined);
+  if (body === "{{state}}" || isEmpty(body) || isCustomBody !== true)
+    return JSON.stringify(
+      parseAnswers({
+        answers,
+        variables,
+      }),
+    );
+  return parseVariables(body, {
+    variables,
+    sessionStore,
+    isInsideJson: !checkIfBodyIsAVariable(body),
+  });
 };
 
 export const convertKeyValueTableToObject = ({

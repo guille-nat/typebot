@@ -44,6 +44,11 @@ const landingPagePaths = [
 const nextConfig = {
   transpilePackages: ["@typebot.io/settings"],
   reactStrictMode: true,
+  agentRules: false,
+  experimental: {
+    // tsc needs the declarations of every workspace package, which a build doesn't emit
+    useTypeScriptCli: false,
+  },
   output: "standalone",
   outputFileTracingRoot: join(__dirname, "../../"),
   async redirects() {

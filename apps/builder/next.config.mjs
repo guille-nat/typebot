@@ -76,17 +76,6 @@ const noStoreHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Allow Server Actions to be invoked from within cross-origin iframes (EmozionBot CRM embedding).
-  // Next.js 15+ validates the Origin header on Server Action requests; this permits the CRM origin.
-  ...(emozionCrmHosts.length > 0
-    ? {
-        experimental: {
-          serverActions: {
-            allowedOrigins: emozionCrmHosts,
-          },
-        },
-      }
-    : {}),
   poweredByHeader: false,
   transpilePackages: [
     // https://github.com/nextauthjs/next-auth/discussions/9385#discussioncomment-12023012
@@ -95,6 +84,16 @@ const nextConfig = {
     "@typebot.io/blocks-bubbles",
   ],
   reactStrictMode: true,
+  agentRules: false,
+  experimental: {
+    // tsc needs the declarations of every workspace package, which a build doesn't emit
+    useTypeScriptCli: false,
+    // Allow Server Actions to be invoked from within cross-origin iframes (EmozionBot CRM embedding).
+    // Next.js 15+ validates the Origin header on Server Action requests; this permits the CRM origin.
+    ...(emozionCrmHosts.length > 0
+      ? { serverActions: { allowedOrigins: emozionCrmHosts } }
+      : {}),
+  },
   output: "standalone",
   i18n: {
     defaultLocale: "es",

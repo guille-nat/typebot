@@ -1,7 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import { env } from "@typebot.io/env";
+import { getSigningSecret } from "@typebot.io/env/getSigningSecret";
 import { z } from "zod";
+import { getWorkspaceSettingsOrigin } from "@/features/workspace/helpers/getWorkspaceSettingsOrigin";
+import { getWorkspaceSettingsPath } from "@/features/workspace/helpers/getWorkspaceSettingsPath";
 
 const stateDurationMs = 10 * 60 * 1000;
 const stateDurationSeconds = stateDurationMs / 1000;
@@ -30,6 +33,12 @@ const googleSheetsOAuthStatePayloadSchema = z
       .refine((path) => !path.startsWith("//")),
     typebotId: z.string().optional(),
     blockId: z.string().optional(),
+    reconnect: z
+      .object({
+        credentialsId: z.string().min(1),
+        snapshotHash: z.string().min(1),
+      })
+      .optional(),
     expiresAt: z.number().int().positive(),
   })
   .refine(({ typebotId, blockId }) => Boolean(typebotId) === Boolean(blockId), {
@@ -43,25 +52,32 @@ type GoogleSheetsOAuthStatePayload = z.infer<
 export const createGoogleSheetsOAuthState = ({
   input,
   userId,
+  reconnect,
 }: {
   input: z.infer<typeof googleSheetsOAuthContextSchema>;
   userId: string;
+  reconnect?: GoogleSheetsOAuthStatePayload["reconnect"];
 }) => {
   const nonce = randomBytes(32).toString("base64url");
   const encodedPayload = Buffer.from(
     JSON.stringify({
       userId,
       nonce,
+      reconnect,
       workspaceId: input.workspaceId,
-      redirectPath: getSafeRedirectPath(input.redirectUrl),
+      redirectPath: getSafeRedirectPath(input.redirectUrl, input.workspaceId),
       typebotId: input.typebotId,
       blockId: input.blockId,
       expiresAt: Date.now() + stateDurationMs,
     }),
   ).toString("base64url");
 
+  // Older callbacks must reject reconnects instead of silently creating another row.
+  const signedPayload = reconnect
+    ? `reconnect.${encodedPayload}`
+    : encodedPayload;
   return {
-    state: `${encodedPayload}.${createStateSignature(encodedPayload)}`,
+    state: `${signedPayload}.${createStateSignature(signedPayload)}`,
     cookie: createGoogleSheetsOAuthStateCookie(nonce),
   };
 };
@@ -70,20 +86,28 @@ export const parseGoogleSheetsOAuthState = (
   state: string,
 ): GoogleSheetsOAuthStatePayload => {
   try {
-    const stateParts = state.split(".");
-    const encodedPayload = stateParts[0];
-    const signature = stateParts[1];
-
-    if (stateParts.length !== 2 || !encodedPayload || !signature)
-      throwInvalidOAuthState();
-
-    if (!hasValidSignature(encodedPayload, signature)) throwInvalidOAuthState();
+    const parts = state.split(".");
+    const signature = parts.pop();
+    const signedPayload = parts.join(".");
+    if (!signature || !hasValidSignature(signedPayload, signature))
+      return throwInvalidOAuthState();
+    const encodedPayload = parts.pop();
+    if (!encodedPayload) return throwInvalidOAuthState();
 
     const payload = googleSheetsOAuthStatePayloadSchema.parse(
       JSON.parse(Buffer.from(encodedPayload, "base64url").toString()),
     );
 
-    if (payload.expiresAt < Date.now()) throwInvalidOAuthState();
+    if (payload.expiresAt <= Date.now()) throwInvalidOAuthState();
+    if (payload.reconnect) {
+      if (
+        parts.length !== 1 ||
+        parts[0] !== "reconnect" ||
+        payload.typebotId !== undefined ||
+        payload.blockId !== undefined
+      )
+        throwInvalidOAuthState();
+    } else if (parts.length !== 0) throwInvalidOAuthState();
 
     return payload;
   } catch {
@@ -94,7 +118,10 @@ export const parseGoogleSheetsOAuthState = (
 export const clearGoogleSheetsOAuthStateCookie = () =>
   createGoogleSheetsOAuthStateCookie("", 0);
 
-const getSafeRedirectPath = (redirectUrl: string | undefined) => {
+const getSafeRedirectPath = (
+  redirectUrl: string | undefined,
+  workspaceId: string,
+) => {
   if (!redirectUrl) return "/typebots";
 
   try {
@@ -102,6 +129,16 @@ const getSafeRedirectPath = (redirectUrl: string | undefined) => {
     const url = new URL(redirectUrl, appUrl);
     if (url.origin !== appUrl.origin) return "/typebots";
     if (url.pathname.startsWith("//")) return "/typebots";
+    if (
+      url.pathname.endsWith(
+        getWorkspaceSettingsPath(workspaceId, "credentials"),
+      )
+    ) {
+      const origin = getWorkspaceSettingsOrigin(
+        Object.fromEntries(url.searchParams),
+      );
+      if (origin) return `${url.pathname}?${new URLSearchParams(origin)}`;
+    }
     return url.pathname;
   } catch {
     return "/typebots";
@@ -109,7 +146,7 @@ const getSafeRedirectPath = (redirectUrl: string | undefined) => {
 };
 
 const createStateSignature = (encodedPayload: string) =>
-  createHmac("sha256", env.ENCRYPTION_SECRET)
+  createHmac("sha256", getSigningSecret("SHEETS_STATE_SECRET"))
     .update(encodedPayload)
     .digest("base64url");
 

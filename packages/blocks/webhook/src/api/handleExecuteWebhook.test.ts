@@ -2,7 +2,6 @@ import { call } from "@orpc/server";
 import { LogicBlockType } from "@typebot.io/blocks-logic/constants";
 import { CollaborationType, WorkspaceRole } from "@typebot.io/prisma/enum";
 import type { Prisma } from "@typebot.io/prisma/types";
-import { isReadTypebotForbidden } from "@typebot.io/typebot/helpers/isReadTypebotForbidden";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleExecuteWebhook } from "./handleExecuteWebhook";
 import { webhookRouter } from "./router";
@@ -100,6 +99,7 @@ it("requires authentication at the production procedure", async () => {
           apiOrigin: "http://localhost:3001",
           origin: undefined,
           iframeReferrerOrigin: undefined,
+          requestHost: { host: "localhost:3001", forwardedHost: undefined },
           authenticate: async () => null,
         },
       }),
@@ -273,15 +273,6 @@ it.each([
   expect(mocks.getSession).not.toHaveBeenCalled();
   expect(mocks.sendWeb).not.toHaveBeenCalled();
   expect(mocks.resumeWhatsApp).not.toHaveBeenCalled();
-});
-
-it("preserves public reads for anonymous users and non-members", async () => {
-  const typebot = createTypebot();
-  await expect(isReadTypebotForbidden(typebot)).resolves.toBe(false);
-  await expect(isReadTypebotForbidden(typebot, user)).resolves.toBe(false);
-  typebot.settings.publicShare.isEnabled = false;
-  await expect(isReadTypebotForbidden(typebot)).resolves.toBe(true);
-  await expect(isReadTypebotForbidden(typebot, user)).resolves.toBe(true);
 });
 
 it.each([

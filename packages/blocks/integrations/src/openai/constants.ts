@@ -34,11 +34,19 @@ export const defaultOpenAIResponseMappingItem = {
   valueToExtract: "Message content",
 } as const;
 
-export const openAIVoices = [
+export const realtimeVoices = [
   "alloy",
+  "ash",
+  "ballad",
+  "coral",
   "echo",
-  "fable",
-  "onyx",
-  "nova",
+  "sage",
   "shimmer",
+  "verse",
+  "marin",
+  "cedar",
 ] as const;
+
+export const retiredVoices = ["fable", "nova", "onyx"] as const;
+
+export const openAIVoices = [...realtimeVoices, ...retiredVoices] as const;

@@ -47,13 +47,6 @@ const actionSchema = z.object({
   ),
 });
 
-const templateSchema = z.object({
-  name: z.string(),
-  language: z.object({
-    code: z.string(),
-  }),
-});
-
 const interactiveSchema = z.object({
   type: z.literal("button"),
   header: headerSchema.optional(),
@@ -89,10 +82,6 @@ const sendingMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("interactive"),
     interactive: interactiveSchema,
-  }),
-  z.object({
-    type: z.literal("template"),
-    template: templateSchema,
   }),
 ]);
 
@@ -246,6 +235,17 @@ const whatsAppError = z.object({
   error_data: z.object({ details: z.string() }).optional(),
 });
 export type WhatsAppIncomingError = z.infer<typeof whatsAppError>;
+
+export const whatsAppCloudApiErrorResponseSchema = z.object({
+  error: z.object({
+    code: z.number(),
+    message: z.string(),
+    type: z.string().optional(),
+    error_subcode: z.number().optional(),
+    error_data: z.object({ details: z.string().optional() }).optional(),
+    fbtrace_id: z.string().optional(),
+  }),
+});
 
 const incomingStatuses = z.object({
   id: z.string(),

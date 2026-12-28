@@ -1,21 +1,32 @@
 import { continueBotFlow } from "@typebot.io/bot-engine/continueBotFlow";
 import { saveStateToDatabase } from "@typebot.io/bot-engine/saveStateToDatabase";
+import { startSession } from "@typebot.io/bot-engine/startSession";
 import type { Message } from "@typebot.io/chat-api/schemas";
-import { getSession } from "@typebot.io/chat-session/queries/getSession";
-import { upsertSession } from "@typebot.io/chat-session/queries/upsertSession";
+import { claimSessionStart } from "@typebot.io/chat-session/queries/claimSessionStart";
+import { claimSessionTurn } from "@typebot.io/chat-session/queries/claimSessionTurn";
+import { getSessionWithStoredCreatedAt } from "@typebot.io/chat-session/queries/getSession";
+import { markSessionAsReplying } from "@typebot.io/chat-session/queries/markSessionAsReplying";
+import { releaseSessionStart } from "@typebot.io/chat-session/queries/releaseSessionStart";
+import { releaseSessionTurn } from "@typebot.io/chat-session/queries/releaseSessionTurn";
+import { replaceSession } from "@typebot.io/chat-session/queries/replaceSession";
 import type { SessionState } from "@typebot.io/chat-session/schemas";
 import { decrypt } from "@typebot.io/credentials/decrypt";
 import { getCredentials } from "@typebot.io/credentials/getCredentials";
 import type { WhatsAppCredentials } from "@typebot.io/credentials/schemas";
 import { env } from "@typebot.io/env";
 import { getBlockById } from "@typebot.io/groups/helpers/getBlockById";
-import redis from "@typebot.io/lib/redis";
 import { isDefined } from "@typebot.io/lib/utils";
 import {
   type SessionStore,
   withSessionStore,
 } from "@typebot.io/runtime-session-store";
 import { convertWhatsAppMessageToTypebotMessage } from "./convertWhatsAppMessageToTypebotMessage";
+import { findPublicTypebotToStart } from "./findPublicTypebotToStart";
+import {
+  collectQueuedMediaMessages,
+  isMediaMessage,
+  queueMediaMessages,
+} from "./parallelMediaMessages";
 import type {
   WhatsAppIncomingMessage,
   WhatsAppMessageReferral,
@@ -24,21 +35,26 @@ import { sendChatReplyToWhatsApp } from "./sendChatReplyToWhatsApp";
 import { sendWhatsAppTypingIndicator } from "./sendWhatsAppTypingIndicator";
 import { startWhatsAppSession } from "./startWhatsAppSession";
 import { WhatsAppError } from "./WhatsAppError";
+import type { WhatsAppPreviewToStart } from "./whatsAppPreviewStartCode";
+
+type PublicTypebotToStart = Awaited<
+  ReturnType<typeof findPublicTypebotToStart>
+>;
 
 const MESSAGE_TOO_OLD_ELAPSED_MS = 3 * 60 * 1000; // 3 minutes
 const RESET_EMPTY_SESSION_AFTER_MS = 10 * 60 * 1000; // 10 minutes
-const INCOMING_MEDIA_MESSAGE_DEBOUNCE = 3_000;
 
 type Props = {
   receivedMessages: WhatsAppIncomingMessage[];
   sessionId: string;
   credentialsId?: string;
   credentialsData?: WhatsAppCredentials["data"];
-  phoneNumberId?: string;
   workspaceId?: string;
   contact?: NonNullable<SessionState["whatsApp"]>["contact"];
   referral?: WhatsAppMessageReferral;
   callFrom?: "webhook";
+  previewToStart?: WhatsAppPreviewToStart;
+  expectedSessionCreatedAt?: Date;
 };
 
 const areMessagesTooOld = (receivedMessages: WhatsAppIncomingMessage[]) => {
@@ -56,9 +72,10 @@ export const resumeWhatsAppFlow = async ({
   workspaceId,
   credentialsId,
   credentialsData,
-  phoneNumberId,
   contact,
   callFrom,
+  previewToStart,
+  expectedSessionCreatedAt,
 }: Props) => {
   if (receivedMessages.length === 0)
     throw new WhatsAppError("Received messages is empty");
@@ -78,17 +95,28 @@ export const resumeWhatsAppFlow = async ({
     }));
   if (!credentials) throw new WhatsAppError("Could not find credentials");
 
-  if (
-    phoneNumberId &&
-    credentials.provider === "meta" &&
-    credentials.phoneNumberId !== phoneNumberId
-  )
-    throw new WhatsAppError("Credentials point to another phone ID", {
-      credentialsPhoneNumberId: credentials.phoneNumberId,
-      receivedPhoneNumberId: phoneNumberId,
-    });
+  const { session: usableSession, storedCreatedAt } = previewToStart
+    ? { session: null, storedCreatedAt: undefined }
+    : await getSessionWithStoredCreatedAt(sessionId);
+  let session = usableSession;
 
-  let session = await getSession(sessionId);
+  if (
+    expectedSessionCreatedAt &&
+    session?.createdAt.getTime() !== expectedSessionCreatedAt.getTime()
+  )
+    throw new WhatsAppError("Session was replaced");
+
+  if (
+    session?.state &&
+    (!isStartedAsWhatsAppSession(session.state, { isPreview }) ||
+      (!isPreview && session.state.workspaceId !== workspaceId))
+  ) {
+    if (callFrom === "webhook")
+      throw new WhatsAppError(
+        "Webhook response targets a session not started from WhatsApp in this workspace",
+      );
+    session = null;
+  }
 
   if (session && !session.state) {
     if (
@@ -104,88 +132,197 @@ export const resumeWhatsAppFlow = async ({
     }
   }
 
-  const aggregationResponse =
-    await aggregateParallelMediaMessagesIfRedisEnabled({
-      receivedMessages,
-      sessionId,
-    });
-
-  if (aggregationResponse.status === "found newer message")
-    throw new WhatsAppError("Found newer message, skipping this one");
-
   const isSessionExpired =
     isDefined(session?.state) &&
     isDefined(session.state.expiryTimeout) &&
     session?.updatedAt.getTime() + session.state.expiryTimeout < Date.now();
 
-  if (!isSessionExpired && session?.isReplying && callFrom !== "webhook")
-    throw new WhatsAppError("Is in reply state");
-  if (aggregationResponse.status === "treat as unique message") {
-    await upsertSession(sessionId, {
-      isReplying: true,
+  // Throws when no bot would answer, before claiming the start: a leftover claim
+  // would drop the contact's next message. It also keeps the typing indicator
+  // below for messages a bot answers, as Meta recommends.
+  const publicTypebotToStart =
+    previewToStart || (isDefined(session?.state) && !isSessionExpired)
+      ? undefined
+      : await findPublicTypebotToStart({
+          workspaceId,
+          credentialsId,
+          incomingMessage: await convertWhatsAppMessageToTypebotMessage({
+            messages: receivedMessages,
+            workspaceId,
+            credentials,
+          }),
+        });
+
+  const claimTurn = async () => {
+    if (previewToStart) return (await replaceSession(sessionId)).createdAt;
+    if (publicTypebotToStart)
+      return claimSessionStart({ id: sessionId, storedCreatedAt });
+    if (!session) return;
+    if (callFrom === "webhook") {
+      // The turn that waits for this response left the session replying.
+      const { isSessionReplaced } = await markSessionAsReplying({
+        id: sessionId,
+        expectedCreatedAt: session.createdAt,
+      });
+      if (isSessionReplaced) throw new WhatsAppError("Session was replaced");
+      return session.createdAt;
+    }
+    if (session.isReplying) return;
+    return claimSessionTurn({
+      id: sessionId,
+      storedCreatedAt: session.createdAt,
     });
+  };
+
+  const isMedia = isMediaMessage(receivedMessages[0]);
+  const claimedCreatedAt = await claimTurn();
+  if (!claimedCreatedAt) {
+    if (isMedia)
+      await queueMediaMessages(receivedMessages, {
+        sessionId,
+        createdAt: storedCreatedAt,
+        isReplying: !publicTypebotToStart && Boolean(session?.isReplying),
+      });
+    throw new WhatsAppError(
+      publicTypebotToStart
+        ? "Another message is already starting the bot"
+        : "Is in reply state",
+    );
   }
 
-  const currentTypebot = session?.state?.typebotsQueue[0].typebot;
-  const { block } =
-    (!isSessionExpired && currentTypebot && session?.state?.currentBlockId
-      ? getBlockById(session.state.currentBlockId, currentTypebot.groups)
-      : undefined) ?? {};
-  const reply = await convertWhatsAppMessageToTypebotMessage({
-    messages: aggregationResponse.incomingMessages,
-    workspaceId,
-    credentials,
-    typebotId: currentTypebot?.id,
-    resultId: session?.state?.typebotsQueue[0].resultId,
-    block,
-  });
+  let typingIndicatorSending: Promise<void> | undefined;
+  try {
+    const incomingMessages = isMedia
+      ? [
+          ...receivedMessages,
+          ...(await collectQueuedMediaMessages({
+            sessionId,
+            readCreatedAt: storedCreatedAt,
+            claimedCreatedAt,
+          })),
+        ]
+      : receivedMessages;
 
-  await withSessionStore(sessionId, async (sessionStore) => {
-    const {
-      input,
-      logs,
-      visitedEdges,
-      setVariableHistory,
-      newSessionState,
-      isWaitingForWebhook,
-    } = await resumeFlowAndSendWhatsAppMessages({
-      sessionId,
-      to: receivedMessages[0].from || receivedMessages[0].from_user_id || "",
-      messageId: receivedMessages[0].id,
-      credentials,
-      isSessionExpired,
-      reply,
-      state: session?.state,
-      sessionStore,
-      contact,
-      workspaceId,
-      credentialsId,
-      referral,
-    });
+    const currentTypebot = session?.state?.typebotsQueue[0].typebot;
+    const { block } =
+      (!isSessionExpired && currentTypebot && session?.state?.currentBlockId
+        ? getBlockById(session.state.currentBlockId, currentTypebot.groups)
+        : undefined) ?? {};
+    const convertMessages = (typebotId: string | undefined) =>
+      convertWhatsAppMessageToTypebotMessage({
+        messages: incomingMessages,
+        workspaceId,
+        credentials,
+        typebotId,
+        resultId: isSessionExpired
+          ? undefined
+          : session?.state?.typebotsQueue[0].resultId,
+        uploadOwnerId: session?.state?.typebotsQueue.findLast(
+          (entry) =>
+            entry.resultId === session?.state?.typebotsQueue[0].resultId,
+        )?.typebot.id,
+        block,
+      });
+    // The message that starts a preview is not an answer to its first input.
+    const reply = previewToStart
+      ? undefined
+      : await convertMessages(currentTypebot?.id);
+    // A new session has no typebot yet, so media URLs have to be rebuilt once
+    // the typebot to start is known.
+    const convertReply =
+      !previewToStart && (!session?.state || isSessionExpired)
+        ? convertMessages
+        : undefined;
 
-    await saveStateToDatabase({
-      clientSideActions: [],
-      input,
-      logs,
-      sessionId: {
-        type: "existing",
-        id: sessionId,
-      },
-      session: {
-        state: {
-          ...newSessionState,
-          currentBlockId:
-            !input && !isWaitingForWebhook
-              ? undefined
-              : newSessionState.currentBlockId,
+    // Marking the latest message as read also marks the earlier ones.
+    const latestIncomingMessageId = incomingMessages.findLast(
+      (message) => message.id,
+    )?.id;
+    typingIndicatorSending = latestIncomingMessageId
+      ? sendWhatsAppTypingIndicator({
+          messageId: latestIncomingMessageId,
+          credentials,
+        })
+      : undefined;
+
+    // Turns of two previews can overlap on the same phone. The first to finish
+    // disposes its store, which must not be the one the other still uses.
+    const sessionStoreId = isPreview
+      ? `${sessionId}-${claimedCreatedAt.getTime()}`
+      : sessionId;
+
+    await withSessionStore(sessionStoreId, async (sessionStore) => {
+      const {
+        input,
+        logs,
+        visitedEdges,
+        setVariableHistory,
+        newSessionState,
+        isWaitingForWebhook,
+      } = await resumeFlowAndSendWhatsAppMessages({
+        sessionId,
+        to: receivedMessages[0].from || receivedMessages[0].from_user_id || "",
+        typingIndicatorSending,
+        credentials,
+        isSessionExpired,
+        reply,
+        convertReply,
+        state: session?.state,
+        sessionStore,
+        contact,
+        publicTypebotToStart,
+        previewToStart,
+        referral,
+      });
+
+      await saveStateToDatabase({
+        clientSideActions: [],
+        input,
+        logs,
+        sessionId: {
+          type: "existing",
+          id: sessionId,
+          expectedCreatedAt: claimedCreatedAt,
         },
-      },
-      isWaitingForExternalEvent: isWaitingForWebhook,
-      visitedEdges,
-      setVariableHistory,
+        session: {
+          state: {
+            ...newSessionState,
+            currentBlockId:
+              !input && !isWaitingForWebhook
+                ? undefined
+                : newSessionState.currentBlockId,
+          },
+        },
+        isWaitingForExternalEvent: isWaitingForWebhook,
+        visitedEdges,
+        setVariableHistory,
+      });
     });
-  });
+  } catch (error) {
+    // A webhook response did not claim the turn it continues.
+    const releaseTurn = publicTypebotToStart
+      ? releaseSessionStart
+      : previewToStart || callFrom === "webhook"
+        ? undefined
+        : releaseSessionTurn;
+    await releaseTurn?.({ id: sessionId, claimedCreatedAt }).catch(
+      (releaseError) =>
+        console.error("Failed to release the session turn:", releaseError),
+    );
+    throw error;
+  } finally {
+    // Keeps the request alive until Meta answered, even when the flow failed.
+    await typingIndicatorSending;
+  }
 };
+
+// `whatsApp` proves nothing here: resuming adds it to any state. These fields
+// are only set when the session starts, and a web preview, which also has a
+// `previewUserId`, never runs under an ID its caller chose.
+const isStartedAsWhatsAppSession = (
+  state: SessionState,
+  { isPreview }: { isPreview: boolean },
+) => isDefined(isPreview ? state.previewUserId : state.expiryTimeout);
 
 const getWhatsAppCredentials = async ({
   credentialsId,
@@ -220,99 +357,21 @@ const getWhatsAppCredentials = async ({
   return data;
 };
 
-/**
- * Leverages Redis to aggregate incoming media messages.
- * For now, only used for media messages because they are by default sent as multiple sequential messages by WhatsApp.
- */
-const aggregateParallelMediaMessagesIfRedisEnabled = async ({
-  receivedMessages,
-  sessionId,
-}: {
-  receivedMessages: WhatsAppIncomingMessage[];
-  sessionId: string;
-}): Promise<
-  | {
-      status: "treat as unique message";
-      incomingMessages: WhatsAppIncomingMessage[];
-    }
-  | {
-      status: "found newer message";
-    }
-  | {
-      status: "ready to reply";
-      incomingMessages: WhatsAppIncomingMessage[];
-    }
-> => {
-  if (
-    redis &&
-    ["document", "video", "image"].includes(receivedMessages[0].type)
-  ) {
-    const redisKey = `wasession:${sessionId}`;
-    try {
-      const len = await redis.rpush(
-        redisKey,
-        JSON.stringify(receivedMessages[0]),
-      );
-
-      if (len === 1) {
-        await upsertSession(sessionId, {
-          isReplying: true,
-        });
-      }
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, INCOMING_MEDIA_MESSAGE_DEBOUNCE),
-      );
-
-      const newMessagesResponse = await redis.lrange(redisKey, 0, -1);
-
-      if (!newMessagesResponse || newMessagesResponse.length > len)
-        return { status: "found newer message" };
-
-      redis.del(redisKey).then();
-
-      return {
-        status: "ready to reply",
-        incomingMessages: newMessagesResponse.map((msgStr) =>
-          JSON.parse(msgStr),
-        ),
-      };
-    } catch (error) {
-      console.error(
-        "Failed to process webhook event:",
-        error,
-        receivedMessages,
-      );
-    }
-  }
-
-  return {
-    status: "treat as unique message",
-    incomingMessages: receivedMessages,
-  };
-};
-
 const resumeFlowAndSendWhatsAppMessages = async (props: {
   sessionId: string;
   to: string;
-  messageId: string | undefined;
+  typingIndicatorSending: Promise<void> | undefined;
   state: SessionState | null | undefined;
   sessionStore: SessionStore;
   reply: Message | undefined;
+  convertReply?: (typebotId: string) => Promise<Message | undefined>;
   contact?: NonNullable<SessionState["whatsApp"]>["contact"];
   referral?: WhatsAppMessageReferral;
   credentials: WhatsAppCredentials["data"];
   isSessionExpired: boolean | null;
-  credentialsId?: string;
-  workspaceId?: string;
+  publicTypebotToStart: PublicTypebotToStart | undefined;
+  previewToStart: WhatsAppPreviewToStart | undefined;
 }) => {
-  if (props.messageId) {
-    sendWhatsAppTypingIndicator({
-      messageId: props.messageId,
-      credentials: props.credentials,
-    });
-  }
-
   const resumeResponse = await resumeFlow(props);
 
   const {
@@ -326,6 +385,9 @@ const resumeFlowAndSendWhatsAppMessages = async (props: {
   } = resumeResponse;
 
   const isFirstChatChunk = (!props.state || props.isSessionExpired) ?? false;
+  // A typing indicator reaching Meta after the reply would show "typing..."
+  // under the answer.
+  await props.typingIndicatorSending;
   const result = await sendChatReplyToWhatsApp({
     to: props.to,
     messages,
@@ -339,6 +401,8 @@ const resumeFlowAndSendWhatsAppMessages = async (props: {
     return resumeFlowAndSendWhatsAppMessages({
       ...props,
       state: newSessionState,
+      // The first pass already (re)started the session, so the rest continues it.
+      isSessionExpired: false,
       reply: result.replyToSend
         ? {
             type: "text",
@@ -362,22 +426,22 @@ const resumeFlow = ({
   state,
   isSessionExpired,
   reply,
+  convertReply,
   contact,
   referral,
-  credentials,
-  credentialsId,
-  workspaceId,
+  publicTypebotToStart,
+  previewToStart,
   sessionStore,
 }: {
+  convertReply?: (typebotId: string) => Promise<Message | undefined>;
   sessionId: string;
   reply: Message | undefined;
   contact?: NonNullable<SessionState["whatsApp"]>["contact"];
   referral?: WhatsAppMessageReferral;
   state: SessionState | null | undefined;
-  credentials: WhatsAppCredentials["data"];
   isSessionExpired: boolean | null;
-  credentialsId?: string;
-  workspaceId?: string;
+  publicTypebotToStart: PublicTypebotToStart | undefined;
+  previewToStart: WhatsAppPreviewToStart | undefined;
   sessionStore: SessionStore;
 }) => {
   if (state && !isSessionExpired)
@@ -401,14 +465,27 @@ const resumeFlow = ({
         : state,
       textBubbleContentFormat: "richText",
     });
-  if (!workspaceId || !contact)
+  if (previewToStart && contact)
+    return startSession({
+      version: 2,
+      sessionStore,
+      startParams: {
+        type: "preview",
+        ...previewToStart,
+        isOnlyRegistering: false,
+        isStreamEnabled: false,
+        textBubbleContentFormat: "richText",
+      },
+      initialSessionState: { whatsApp: { contact } },
+    });
+  if (!publicTypebotToStart || !contact)
     throw new WhatsAppError(
-      "Can't start WhatsApp session without workspaceId or contact",
+      "Can't start WhatsApp session without a typebot to start or contact",
     );
   return startWhatsAppSession({
     incomingMessage: reply,
-    workspaceId,
-    credentials: { ...credentials, id: credentialsId as string },
+    convertIncomingMessage: convertReply,
+    publicTypebot: publicTypebotToStart,
     contact,
     referral,
     sessionStore,

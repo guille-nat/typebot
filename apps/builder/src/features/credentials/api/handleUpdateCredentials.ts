@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/server";
+import { RejectedRequestORPCError } from "@typebot.io/config/orpc/RejectedRequestORPCError";
 import { encrypt } from "@typebot.io/credentials/encrypt";
 import {
   googleSheetsCredentialsSchema,
@@ -18,21 +19,28 @@ const inputShape = {
   type: true,
 } as const;
 
-const credentialsUpdateSchema = z.discriminatedUnion("type", [
-  stripeCredentialsSchema.pick(inputShape),
-  smtpCredentialsSchema.pick(inputShape),
-  googleSheetsCredentialsSchema.pick(inputShape),
-  whatsAppCredentialsSchema.pick(inputShape),
-  ...Object.values(forgedCredentialsSchemas).map((schema) =>
-    schema.pick(inputShape),
-  ),
-]);
+const credentialsUpdateSchema = z
+  .discriminatedUnion("type", [
+    stripeCredentialsSchema.pick(inputShape),
+    smtpCredentialsSchema.pick(inputShape),
+    googleSheetsCredentialsSchema.pick(inputShape),
+    whatsAppCredentialsSchema.pick(inputShape),
+    ...Object.values(forgedCredentialsSchemas).map((schema) =>
+      schema.pick(inputShape),
+    ),
+  ])
+  .refine(({ type }) => type !== "gmail" && type !== "whatsApp", {
+    message: "Reopen this connection in settings to update it.",
+  });
 
 export const updateCredentialsInputSchema = z.discriminatedUnion("scope", [
   z.object({
     scope: z.literal("workspace"),
     credentialsId: z.string(),
-    credentials: credentialsUpdateSchema,
+    credentials: credentialsUpdateSchema.refine(
+      (credentials) => credentials.type !== "google sheets",
+      { message: "Reconnect Google Sheets in workspace settings." },
+    ),
     workspaceId: z.string(),
   }),
   z.object({
@@ -51,18 +59,24 @@ export const handleUpdateCredentials = async ({
 }) => {
   if (input.scope === "user") {
     const { encryptedData, iv } = await encrypt(input.credentials.data);
-    const updatedCredentials = await prisma.userCredentials.update({
+    const { count } = await prisma.userCredentials.updateMany({
       where: {
         id: input.credentialsId,
+        type: input.credentials.type,
         userId: user.id,
       },
       data: {
         name: input.credentials.name,
+        refreshReservationId: null,
         data: encryptedData,
         iv,
       },
     });
-    return { credentialsId: updatedCredentials.id };
+    if (count === 0)
+      throw new RejectedRequestORPCError("NOT_FOUND", {
+        message: "Credentials not found",
+      });
+    return { credentialsId: input.credentialsId };
   }
   const workspace = await prisma.workspace.findFirst({
     where: {
@@ -77,16 +91,22 @@ export const handleUpdateCredentials = async ({
     throw new ORPCError("NOT_FOUND", { message: "Workspace not found" });
 
   const { encryptedData, iv } = await encrypt(input.credentials.data);
-  const updatedCredentials = await prisma.credentials.update({
+  const { count } = await prisma.credentials.updateMany({
     where: {
       id: input.credentialsId,
+      type: input.credentials.type,
       workspaceId: input.workspaceId,
     },
     data: {
       name: input.credentials.name,
+      refreshReservationId: null,
       data: encryptedData,
       iv,
     },
   });
-  return { credentialsId: updatedCredentials.id };
+  if (count === 0)
+    throw new RejectedRequestORPCError("NOT_FOUND", {
+      message: "Credentials not found",
+    });
+  return { credentialsId: input.credentialsId };
 };

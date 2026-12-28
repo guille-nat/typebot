@@ -52,6 +52,12 @@
           "production": {}
         }
       },
+      "cleanExpiredData": {
+        "defaultConfiguration": "production",
+        "configurations": {
+          "production": {}
+        }
+      },
       "createChatsPrices": {
         "defaultConfiguration": "production",
         "configurations": {
@@ -190,6 +196,12 @@
           "production": {}
         }
       },
+      "auditWhatsAppConnectionsWithoutSecret": {
+        "defaultConfiguration": "production",
+        "configurations": {
+          "production": {}
+        }
+      },
       "deleteChatSession": {
         "defaultConfiguration": "production",
         "configurations": {
@@ -249,6 +261,7 @@
     "db:bulkUpdate": "bun run run:prod:mysql src/bulkUpdate.ts",
     "inspectUser": "bun run run:prod:mysql src/inspectUser.ts",
     "checkSubscriptionsStatus": "bun run run:prod:mysql src/checkSubscriptionsStatus.ts",
+    "cleanExpiredData": "bun run run:prod:mysql src/cleanExpiredData.ts",
     "createChatsPrices": "bun run run:prod:mysql src/createChatsPrices.ts",
     "applyEnterpriseChatsTier": "bun run run:prod:mysql src/applyEnterpriseChatsTier.ts",
     "migrateSubscriptionItemPriceId": "bun run run:prod:mysql src/migrateSubscriptionItemPriceId.ts",
@@ -272,6 +285,7 @@
     "searchResult": "bun run run:prod:mysql src/searchResult.ts",
     "inspectResult": "bun run run:prod:mysql src/inspectResult.ts",
     "inspectCredentials": "bun run run:prod:mysql src/inspectCredentials.ts",
+    "auditWhatsAppConnectionsWithoutSecret": "bun run run:prod:mysql src/auditWhatsAppConnectionsWithoutSecret.ts",
     "deleteChatSession": "bun run run:prod:mysql src/deleteChatSession.ts",
     "sendEmailCampaign": "bun run run:prod:mysql src/sendEmailCampaign.ts",
     "deleteResultsRange": "bun run run:prod:mysql src/deleteResultsRange.ts",
@@ -281,10 +295,13 @@
     "addHttpProxyCredentials": "bun run run:prod:mysql src/addHttpProxyCredentials.ts",
     "deleteS3Object": "bun run run:prod:mysql src/deleteS3Object.ts",
     "cron:hourly": "SKIP_ENV_CHECK=true tsx --tsconfig ./tsconfig.json src/cronJobs/hourly.tsx",
+    "files:cleanup": "tsx --tsconfig ./tsconfig.json src/fileCleanup.ts",
+    "workspace:cleanup": "tsx --tsconfig ./tsconfig.json src/workspaceCleanup.ts",
     "cron:daily": "SKIP_ENV_CHECK=true tsx --tsconfig ./tsconfig.json src/cronJobs/daily.tsx",
     "cron:monthly": "SKIP_ENV_CHECK=true tsx --tsconfig ./tsconfig.json src/cronJobs/monthly.tsx",
     "generateWorkspaceSummary": "bun run run:prod:mysql src/generateWorkspaceSummary.ts",
-    "verify:cli": "bun test src/cli.test.ts src/cliContract.test.ts src/helpers/destroyUser.test.ts"
+    "verify:cli": "bun test src/cli.test.ts src/cliContract.test.ts src/helpers/destroyUser.test.ts",
+    "verify:cleanup": "bun test src/helpers/deleteRecordsInBatches.test.ts src/helpers/cleanExpiredData.test.ts src/helpers/cleanArchivedData.test.ts"
   },
   "exports": {
     "./*": {

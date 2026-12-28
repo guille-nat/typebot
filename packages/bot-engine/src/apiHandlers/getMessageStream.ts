@@ -4,7 +4,7 @@ import type { ChatCompletionOpenAIOptions } from "@typebot.io/blocks-integration
 import { getSession } from "@typebot.io/chat-session/queries/getSession";
 import { updateSession } from "@typebot.io/chat-session/queries/updateSession";
 import type { SessionState } from "@typebot.io/chat-session/schemas";
-import { decryptV2 } from "@typebot.io/credentials/decryptV2";
+import { decrypt } from "@typebot.io/credentials/decrypt";
 import { getCredentials } from "@typebot.io/credentials/getCredentials";
 import type {
   ActionHandler,
@@ -16,12 +16,8 @@ import { getOpenAIChatCompletionStream } from "@typebot.io/legacy/getOpenAIChatC
 import { parseUnknownError } from "@typebot.io/lib/parseUnknownError";
 import { isDefined } from "@typebot.io/lib/utils";
 import { withSessionStore } from "@typebot.io/runtime-session-store";
-import { deepParseVariables } from "@typebot.io/variables/deepParseVariables";
-import {
-  type ParseVariablesOptions,
-  parseVariables,
-} from "@typebot.io/variables/parseVariables";
 import { OpenAI } from "openai";
+import { parseForgedBlockOptions } from "../forge/parseForgedBlockOptions";
 import { saveSetVariableHistoryItems } from "../queries/saveSetVariableHistoryItems";
 import { updateVariablesInSession } from "../updateVariablesInSession";
 
@@ -82,8 +78,8 @@ export const getMessageStream = async ({
         );
         if (!stream)
           return {
-            status: 500,
-            message: "Could not create stream",
+            status: 404,
+            message: "Credentials not found",
           };
 
         return { stream };
@@ -121,9 +117,9 @@ export const getMessageStream = async ({
         block.options.credentialsId,
         sessionState.workspaceId,
       );
-      if (!credentials)
+      if (!credentials || credentials.type !== block.type)
         return { status: 404, message: "Could not find credentials" };
-      const decryptedCredentials = await decryptV2(
+      const decryptedCredentials = await decrypt(
         credentials.data,
         credentials.iv,
       );
@@ -137,12 +133,6 @@ export const getMessageStream = async ({
             );
           return variable?.value;
         },
-        parse: (text: string, params?: ParseVariablesOptions) =>
-          parseVariables(text, {
-            variables: newSessionState.typebotsQueue[0].typebot.variables,
-            sessionStore,
-            ...params,
-          }),
         set: async (variables) => {
           const newVariables = variables
             .map((variable) => {
@@ -179,7 +169,7 @@ export const getMessageStream = async ({
       };
       const { stream, error } = await handler.stream.run({
         credentials: decryptedCredentials as any,
-        options: deepParseVariables(block.options, {
+        options: parseForgedBlockOptions(block.options, {
           variables: newSessionState.typebotsQueue[0].typebot.variables,
           sessionStore,
         }),

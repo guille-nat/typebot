@@ -1,12 +1,13 @@
 import { ORPCError } from "@orpc/server";
 import gentleRateLimiter from "@typebot.io/auth/lib/gentleRateLimiter";
-import { getSeatsLimit } from "@typebot.io/billing/helpers/getSeatsLimit";
 import { sendWorkspaceMemberInvitationEmail } from "@typebot.io/emails/transactional/WorkspaceMemberInvitationEmail";
 import { env } from "@typebot.io/env";
 import prisma from "@typebot.io/prisma";
 import { WorkspaceRole } from "@typebot.io/prisma/enum";
+import { lockWorkspace } from "@typebot.io/prisma/lockWorkspace";
 import type { User } from "@typebot.io/user/schemas";
 import { z } from "zod";
+import { assertSeatAvailable } from "../helpers/assertSeatAvailable";
 
 export const createWorkspaceInvitationInputSchema = z.object({
   workspaceId: z.string(),
@@ -27,45 +28,22 @@ export const handleCreateWorkspaceInvitation = async ({
   }
 
   const existingUser = await prisma.user.findUnique({ where: { email } });
-  const workspace = await prisma.workspace.findFirst({
-    where: {
-      id: workspaceId,
-      members: { some: { userId: user.id, role: WorkspaceRole.ADMIN } },
-    },
-  });
-
-  if (!workspace)
-    throw new ORPCError("FORBIDDEN", {
-      message: "You don't have permission to invite members to this workspace",
-    });
-
-  const createdMemberOrInvitation = await prisma.$transaction(
+  const { workspace, createdMemberOrInvitation } = await prisma.$transaction(
     async (transaction) => {
-      // Serialize seat reservations for this workspace until the transaction ends.
-      await transaction.workspace.update({
-        where: { id: workspaceId },
-        data: { id: workspaceId },
+      await lockWorkspace(transaction, workspaceId);
+      const workspace = await transaction.workspace.findFirst({
+        where: {
+          id: workspaceId,
+          members: { some: { userId: user.id, role: WorkspaceRole.ADMIN } },
+        },
       });
-
-      const [existingMembersCount, existingInvitationsCount] =
-        await Promise.all([
-          transaction.memberInWorkspace.count({
-            where: {
-              workspaceId,
-              role: { not: WorkspaceRole.GUEST },
-            },
-          }),
-          transaction.workspaceInvitation.count({ where: { workspaceId } }),
-        ]);
-
-      const seatsLimit = getSeatsLimit(workspace);
-      if (
-        seatsLimit !== "inf" &&
-        seatsLimit <= existingMembersCount + existingInvitationsCount
-      )
-        throw new ORPCError("BAD_REQUEST", {
-          message: "Seats limit reached",
+      if (!workspace)
+        throw new ORPCError("FORBIDDEN", {
+          message:
+            "You don't have permission to invite members to this workspace",
         });
+
+      await assertSeatAvailable(transaction, workspace);
 
       if (existingUser) {
         await transaction.memberInWorkspace.create({
@@ -77,20 +55,26 @@ export const handleCreateWorkspaceInvitation = async ({
         });
 
         return {
-          member: {
-            userId: existingUser.id,
-            name: existingUser.name,
-            email: existingUser.email,
-            role: type,
-            workspaceId,
+          workspace,
+          createdMemberOrInvitation: {
+            member: {
+              userId: existingUser.id,
+              name: existingUser.name,
+              email: existingUser.email,
+              role: type,
+              workspaceId,
+            },
           },
         };
       }
 
       return {
-        invitation: await transaction.workspaceInvitation.create({
-          data: { email, type, workspaceId },
-        }),
+        workspace,
+        createdMemberOrInvitation: {
+          invitation: await transaction.workspaceInvitation.create({
+            data: { email, type, workspaceId },
+          }),
+        },
       };
     },
   );

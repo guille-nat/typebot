@@ -1,18 +1,14 @@
 import prisma from "@typebot.io/prisma";
-import { JsonNull } from "@typebot.io/prisma/enum";
-import type { ChatSession } from "../schemas";
+import type { Prisma } from "@typebot.io/prisma/types";
+import type { SessionState } from "../schemas";
 
 export const upsertSession = (
   id: string,
-  data: Partial<Omit<ChatSession, "id" | "createdAt" | "updatedAt">>,
-) => {
-  return prisma.chatSession.upsert({
+  data: { state: SessionState; isReplying: boolean },
+  tx: Prisma.Prisma.TransactionClient = prisma,
+) =>
+  tx.chatSession.upsert({
     where: { id },
     update: data,
-    create: {
-      ...data,
-      id,
-      state: data.state ?? JsonNull,
-    },
+    create: { id, ...data },
   });
-};

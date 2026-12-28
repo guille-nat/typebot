@@ -1,5 +1,176 @@
 # Changelog
 
+<a name="3.21.2"></a>
+## 3.21.2 (2026-12-26)
+
+This release includes a security fix: upgrade as soon as you can. It has no database migration.
+
+### Before you upgrade
+
+The value of a variable is now always inserted as it is. Check your bots if they rely on one of these cases, as they won't show an error:
+
+- **Prompts stored in a variable:** if `Prompt` contains `You are helping {{Name}}`, an AI block now receives this text without filling in `{{Name}}`. Write the prompt in the block instead. You can also store `You are helping [Name]` and use `{{={{Prompt}}.replaceAll("[Name]", {{Name}})=}}` in the message.
+- **Inline code results:** in the same way, `{{={{Prompt}}=}}` no longer fills in the variables contained in `Prompt`.
+- **Computed variable names in AI messages:** `{{Title {{Lang}}}}` no longer works. Use inline code for the inner variable, as in the other fields: `{{Title {{={{Lang}}=}}}}`.
+
+If you maintain your own Forge blocks, `variables.parse` was removed: the options a block receives are already parsed.
+
+### Fixed
+
+- 🐛 Keep backslashes and punctuation intact in `String.raw` templates that contain a variable. This was broken in 3.21.1.
+- 🐛 Finish deleting bots that have many results, and resume a deletion that was interrupted.
+
+### Security
+
+- 🐛 Keep variable values intact in AI messages and in the results of inline code.
+
+<a name="3.21.1"></a>
+## 3.21.1 (2026-12-26)
+
+This is a security release: upgrade as soon as you can. It has no database migration.
+
+### Before you upgrade
+
+These changes only matter if your bots rely on one of these cases:
+
+- **Functions of AI blocks:** a variable is now always read as a value. If it holds code, an operator or the name of a function, it is now a text. The same goes for the results of inline code, and for variables in the response mapping of an HTTP request.
+- **Numbers in functions of AI blocks:** phone numbers such as `+336…` and very large integers stay texts. An empty variable is `undefined`.
+- **Variables inside a value:** `{{Other variable}}` contained in the value of a variable is no longer replaced in prefilled inputs, in the default body of HTTP requests and in dynamic cards.
+
+### Fixed
+
+- 🐛 Reply once per turn in WhatsApp conversations.
+
+### Security
+
+- 🐛 Keep variable values intact in the functions of AI blocks and in inline code.
+
+<a name="3.21.0"></a>
+## 3.21.0 (2026-12-24)
+
+This is mostly a security release: upgrade as soon as you can. It has no database migration.
+
+### Before you upgrade
+
+- **Results API:** from v3.16 to v3.20, `DELETE /v1/typebots/{typebotId}/results` ignored `resultIds` in the query string and deleted all the results of the bot. It now reads them again. Deleting all the results requires `deleteAll=true`.
+- **Single sign-on:** a first sign-in is refused when the provider says the email address isn't verified. authentik says so by default since 2025.10, and Keycloak does for users whose email isn't marked as verified. Check your provider first. Users who already signed in with it keep their access. Signing in with Facebook no longer opens an existing account that was never linked to it. See [Email verification with single sign-on](https://docs.typebot.io/self-hosting/configuration#email-verification-with-single-sign-on).
+- **Send email:** SMTP credentials added by users can no longer point to a private server. To keep using an internal relay, add its exact hostname to `SSRF_ALLOWED_HOSTS` on both the builder and the viewer. The `SMTP_HOST` of the instance is not affected. See [User SMTP servers](https://docs.typebot.io/self-hosting/configuration#user-smtp-servers-in-the-send-email-block).
+- **MinIO:** if you set up MinIO from our Docker example, anyone who can reach it can add, replace or delete public files. Upgrading Typebot doesn't change this: [secure your existing storage](https://docs.typebot.io/self-hosting/deploy/docker#secure-an-existing-storage). The `minio/minio` and `minio/mc` images can't be downloaded from Docker Hub anymore, so the example now uses [Silo](https://docs.typebot.io/self-hosting/deploy/docker#move-from-the-minio-images).
+- **Payment:** the bot only continues once Stripe confirms the payment. With methods that take days to confirm, such as bank debits, it waits on the block. WhatsApp can't display the payment form, so bots now stop at this block there: use a Condition block to take WhatsApp users around it.
+- **WhatsApp connections:** new connections need a secret. Existing ones without a secret keep working for now, but a later version will refuse them: add it from `Share > WhatsApp`.
+- **WhatsApp preview:** the tester now sends the first message, from a QR code or a link. The API no longer accepts `to`. Remove `WHATSAPP_PREVIEW_TEMPLATE_NAME` and `WHATSAPP_PREVIEW_TEMPLATE_LANG`, which are no longer used. Upgrade the builder and the viewer together.
+- **Uploaded files:** files sent to a bot are downloaded instead of displayed when you open their link, except images, audio, video and PDF files. Files already in your bucket don't change.
+- **Custom domains:** adding one through the API now requires the `PRO` plan or above, as in the Share tab. Domains already set on a bot keep working.
+- **Legacy `sendMessage` API:** responses no longer include the logs of HTTP request and Send email blocks, nor the settings a visitor doesn't need. A chat can't start from an origin the bot doesn't allow.
+- **Node.js:** manual installs need Node.js 24.24.0 or later.
+
+### Fixed
+
+- 🐛 Delete only the requested results through the API, instead of all the results of the bot.
+- 🐛 Enforce the limits of Date inputs on typed dates.
+- 🐛 Run the custom head code and tracking scripts after a page refresh.
+- 🐛 Keep an Ask model conversation going when the model reaches its tool call limit.
+- 🐛 Start the WhatsApp bot once when a contact's first messages arrive together.
+- 🐛 Fix `Not equal` in the NocoDB block, and empty the variables of a search that finds nothing or fails. Update blocks that use `Not equal` failed until now: they start writing.
+- 🐛 Show the typing settings again after turning the typing animation back on.
+- 🐛 Show the right block number on Jump blocks, and warn when their target is missing.
+- 🐛 Return the billing period dates instead of January 1970.
+- 🐛 Convert legacy paragraphs to markdown instead of returning an empty text.
+
+### Security
+
+- 🐛 Check payments with Stripe before leaving a Payment block.
+- 🐛 Require a verified email to match single sign-on users with invitations and accounts.
+- 🐛 Let only workspace members invite collaborators to a bot.
+- 🐛 Apply the seats limit when a guest gets another role.
+- 🐛 Require the Pro plan on the server to add custom domains, and verify only the domains of the workspace.
+- 🐛 Apply the SMTP destination policy to the emails bots send.
+- 🐛 Align the legacy `sendMessage` endpoints with the current chat endpoints: logs, settings and allowed origins.
+- 🐛 Keep WhatsApp conversations within the connection that received them.
+- 🐛 Require a secret on new WhatsApp connections.
+- 🐛 Start WhatsApp previews only from the tester's phone.
+- 🐛 Display only images, audio, video and PDF files inline.
+- 🐛 Refuse NocoDB filters that NocoDB could misread.
+- 🐛 End the public flow share when a bot is deleted.
+- 🐛 Refuse anonymous writes in the documented Docker storage.
+- 🐛 Upgrade nodemailer to 10.6.11, undici to 7.30.5, Next.js to 16.4.6 and nx to 22.7.12.
+- 🐛 Pin Node.js 24.24.0 in the Docker images.
+
+<a name="3.20.0"></a>
+## 3.20.0 (2026-12-23)
+
+### Before you upgrade
+
+- **Database:** this release adds four PostgreSQL migrations. Back up your database first. The builder image applies them on startup: check in its logs that they succeeded before you upgrade the viewer, because the builder starts even if a migration fails. One migration indexes the answers table, so the first start can take longer on a large database. For manual installs, run `bunx nx db:migrate prisma` before you start the new version. On PlanetScale, [push the schema](https://docs.typebot.io/self-hosting/guides/planetscale) first.
+- **Workflows server:** if you run one, upgrade it right after the builder, once the database migrations have succeeded. Give it the same database and S3 settings as the builder, and set its `NEXTAUTH_URL` to the builder's URL. Workspace deletions requested in the meantime stay pending and resume once it is upgraded.
+- **File deletion:** deleting a bot or a result now also deletes its private uploads, temporary files and exports, not only its public files. Stop deletions while you upgrade. Check your retention rules, and that the S3 key can list and delete objects under `public/` and `private/`. If storage fails, the deletion returns an error but the data is already archived: don't repeat it. The builder cleans up right away. Without a workflows server, schedule the file cleanup command for retries and late uploads. Run it from a checkout of the repository: the Docker images don't include it. See [Deleting files with bots and results](https://docs.typebot.io/self-hosting/guides/s3#deleting-files-with-bots-and-results).
+- **OpenAI base URL:** OpenAI blocks no longer use a base URL set on the block itself, only the one saved with the OpenAI account. If a block names another provider, such as Azure OpenAI or a compatible server, set that URL on the account in your workspace settings. Otherwise the block is skipped and logs how to fix it.
+- **Create speech:** Create speech blocks that call OpenAI with `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts` or no model switch to `gpt-realtime-2.1-mini` as soon as you upgrade. Allow outbound WebSocket connections to `api.openai.com` on port 443. The `fable`, `nova` and `onyx` voices become `echo`, `coral` and `ash`. Create speech uses the account's base URL only when the block also names another provider.
+- **Custom domains:** a custom domain now only starts the bots published on it. If an embed or an API call uses it for another bot, switch to your viewer URL.
+- **API tokens:** creating a token through the API with another token no longer works. Create tokens from the builder.
+- **WhatsApp preview:** media sent to a preview bot is ignored unless `WHATSAPP_PREVIEW_APP_SECRET` is set. Text messages keep working.
+
+### New features
+
+- 👌 Generate speech with `gpt-realtime-2.1-mini`. OpenAI retires `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on 2027-01-06: upgrade before that date to keep Create speech working with OpenAI.
+- 👌 Reconnect Google Sheets and Gmail accounts, and replace WhatsApp credentials, without republishing bots.
+- 👌 Update the model suggestions of the AI blocks.
+- 👌 Give each workspace settings tab a shareable URL.
+
+### Fixed
+
+- 🐛 Keep bot edits when a save fails, conflicts with another one or finishes after you leave the bot.
+- 🐛 Delete large workspaces reliably, including on PlanetScale.
+- 🐛 Keep the chat going when a streamed AI block has no usable account, and clear the variables it saves.
+- 🐛 Keep an unanswered WhatsApp message from blocking the contact's next one, and send the typing indicator only when a bot answers.
+- 🐛 Keep Google connections working when OAuth credentials change.
+- 🐛 Fix result transcripts with audio replies or On Reply events.
+- 🐛 Stop showing an empty bubble when a text bubble's only variable is empty.
+- 🐛 Return actionable errors when a request or a third-party credential is invalid.
+
+### Security
+
+- 🐛 Send the OpenAI API key only to OpenAI or to the base URL saved with the account.
+- 🐛 Require a signed-in session to create API tokens.
+- 🔒 Copy uploaded files on import only when the user can read the source bot.
+- 🐛 Restrict custom domains to their own published bots.
+- 🐛 Keep the WhatsApp system token off non-Meta hosts.
+- 🐛 Keep SMTP credentials out of Send email logs.
+- 🐛 Refuse folders from another workspace.
+- 🐛 Pin Node.js 24.22.1 in the Docker images for CVE-2026-111497.
+
+### Maintenance
+
+- 🔧 Support staged rotation of the credentials encryption key. Existing installations can keep using only `ENCRYPTION_SECRET`. Converting credentials that are already saved requires your own migration. See [Credential key rotation](https://docs.typebot.io/self-hosting/configuration#credential-key-rotation).
+
+<a name="3.19.1"></a>
+## 3.19.1 (2026-10-20)
+
+### New features
+
+- 👌 Add a Send Chat Message action to the Blink block. New Blink credentials use App Identities; existing legacy credentials keep working with Get Users and Send Feed Event.
+- 👌 Allow multi-line placeholders on long Text inputs.
+- 👌 Load Custom OAuth profiles from the OIDC UserInfo endpoint when `CUSTOM_OAUTH_USE_USERINFO` is `true`.
+
+### Fixed
+
+- 🐛 Keep integers above `Number.MAX_SAFE_INTEGER` as strings when guessing variable types.
+- 🐛 Use the right typebot ID in WhatsApp media URLs of the first message.
+- 🐛 Allow creating several WhatsApp credentials in the same builder session.
+- 🐛 Keep large results exports running in the background.
+- 🐛 Keep the daily cleanup below transaction timeouts.
+- 🐛 Truncate long share links instead of overlapping the Copy button.
+
+### Security
+
+- 🐛 Extend the WhatsApp session restriction to file uploads and restrict WhatsApp credential details to workspace members.
+
+### Maintenance
+
+- 🔧 Deploy the webhook relay with PartyServer and Wrangler, since `partykit deploy` stops working on 2026-10-23. Running relays are unaffected; to redeploy one, follow the [PartyKit configuration](https://docs.typebot.io/self-hosting/configuration#partykit).
+- 🔧 Slim the production Builder and Viewer Docker images.
+- 🔧 Upgrade TanStack Start, Zod and oRPC.
+
 <a name="3.19.0"></a>
 ## 3.19.0 (2026-09-14)
 

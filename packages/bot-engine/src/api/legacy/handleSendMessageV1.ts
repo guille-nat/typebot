@@ -8,6 +8,8 @@ import { withSessionStore } from "@typebot.io/runtime-session-store";
 import type { z } from "zod";
 import { continueBotFlow } from "../../continueBotFlow";
 import { assertOriginIsAllowed } from "../../helpers/assertOriginIsAllowed";
+import type { RequestHost } from "../../helpers/isRequestOnViewerHost";
+import { filterPotentiallySensitiveLogs } from "../../logs/filterPotentiallySensitiveLogs";
 import { parseDynamicTheme } from "../../parseDynamicTheme";
 import { saveStateToDatabase } from "../../saveStateToDatabase";
 import type { sendMessageInputSchema } from "../../schemas/legacy/schema";
@@ -17,11 +19,12 @@ type Context = {
   user: { id: string } | null;
   origin?: string;
   iframeReferrerOrigin?: string;
+  requestHost?: RequestHost;
 };
 
 export const handleSendMessageV1 = async ({
   input: { sessionId, message, startParams, clientLogs },
-  context: { user, origin, iframeReferrerOrigin },
+  context: { user, origin, iframeReferrerOrigin, requestHost },
 }: {
   input: z.infer<typeof sendMessageInputSchema>;
   context: Context;
@@ -91,6 +94,7 @@ export const handleSendMessageV1 = async ({
             }
           : {
               type: "live",
+              requestHost,
               isOnlyRegistering: startParams.isOnlyRegistering ?? false,
               isStreamEnabled: startParams.isStreamEnabled ?? false,
               publicId: startParams.typebot,
@@ -101,12 +105,10 @@ export const handleSendMessageV1 = async ({
             },
       });
 
-      if (startParams.isPreview) {
-        assertOriginIsAllowed(origin, {
-          allowedOrigins: newSessionState.allowedOrigins,
-          iframeReferrerOrigin,
-        });
-      }
+      assertOriginIsAllowed(origin, {
+        allowedOrigins: newSessionState.allowedOrigins,
+        iframeReferrerOrigin,
+      });
 
       const allLogs = clientLogs ? [...(logs ?? []), ...clientLogs] : logs;
 
@@ -141,14 +143,23 @@ export const handleSendMessageV1 = async ({
           ? {
               id: typebot.id,
               theme: typebot.theme,
-              settings: typebot.settings,
+              settings: {
+                ...typebot.settings,
+                metadata: {
+                  customHeadCode: clientSideActions?.find(
+                    (action) => action.type === "startPropsToInject",
+                  )?.startPropsToInject.customHeadCode,
+                },
+              },
             }
           : undefined,
         messages,
         input,
         resultId,
         dynamicTheme,
-        logs,
+        logs: startParams.isPreview
+          ? logs
+          : logs?.filter(filterPotentiallySensitiveLogs),
         clientSideActions,
       };
     }
@@ -211,7 +222,9 @@ export const handleSendMessageV1 = async ({
       input,
       clientSideActions,
       dynamicTheme,
-      logs,
+      logs: newSessionState.typebotsQueue[0].resultId
+        ? logs?.filter(filterPotentiallySensitiveLogs)
+        : logs,
       lastMessageNewFormat,
     };
   });

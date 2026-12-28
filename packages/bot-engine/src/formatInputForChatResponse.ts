@@ -1,33 +1,43 @@
 import { InputBlockType } from "@typebot.io/blocks-inputs/constants";
+import type { PaymentInputBlock } from "@typebot.io/blocks-inputs/payment/schema";
 import type { InputBlock } from "@typebot.io/blocks-inputs/schema";
-import type {
-  ContinueChatResponse,
-  RuntimeOptions,
-} from "@typebot.io/chat-api/schemas";
+import type { ContinueChatResponse } from "@typebot.io/chat-api/schemas";
+import type { SessionState } from "@typebot.io/chat-session/schemas";
 import type { SessionStore } from "@typebot.io/runtime-session-store";
 import { deepParseVariables } from "@typebot.io/variables/deepParseVariables";
 import type { Variable } from "@typebot.io/variables/schemas";
 import { injectVariableValuesInCardsBlock } from "./blocks/cards/injectVariableValuesInCardsBlock";
 import { injectVariableValuesInButtonsInputBlock } from "./blocks/inputs/buttons/injectVariableValuesInButtonsInputBlock";
 import { parseDateInput } from "./blocks/inputs/date/parseDateInput";
-import { computePaymentInputRuntimeOptions } from "./blocks/inputs/payment/computePaymentInputRuntimeOptions";
+import { formatPaymentInput } from "./blocks/inputs/payment/formatPaymentInput";
 import { injectVariableValuesInPictureChoiceBlock } from "./blocks/inputs/pictureChoice/injectVariableValuesInPictureChoiceBlock";
 import { getPrefilledInputValue } from "./getPrefilledValue";
 
 export const formatInputForChatResponse = async (
   block: InputBlock,
+  { state, sessionStore }: { state: SessionState; sessionStore: SessionStore },
+): Promise<{
+  input: ContinueChatResponse["input"];
+  newSessionState: SessionState;
+}> => {
+  if (block.type === InputBlockType.PAYMENT)
+    return formatPaymentInput(block, { state, sessionStore });
+  return {
+    input: injectVariableValuesInInputBlock(block, {
+      variables: state.typebotsQueue[0].typebot.variables,
+      sessionStore,
+    }),
+    newSessionState: state,
+  };
+};
+
+const injectVariableValuesInInputBlock = (
+  block: Exclude<InputBlock, PaymentInputBlock>,
   {
     variables,
     sessionStore,
-    isPreview,
-    workspaceId,
-  }: {
-    variables: Variable[];
-    sessionStore: SessionStore;
-    isPreview: boolean;
-    workspaceId: string;
-  },
-): Promise<ContinueChatResponse["input"]> => {
+  }: { variables: Variable[]; sessionStore: SessionStore },
+): ContinueChatResponse["input"] => {
   switch (block.type) {
     case InputBlockType.CHOICE: {
       return injectVariableValuesInButtonsInputBlock(block, {
@@ -42,16 +52,10 @@ export const formatInputForChatResponse = async (
       });
     }
     case InputBlockType.NUMBER: {
-      return deepParseVariables(
-        {
-          ...block,
-          prefilledValue: getPrefilledInputValue(variables)(block),
-        },
-        {
-          variables,
-          sessionStore,
-        },
-      );
+      return {
+        ...deepParseVariables(block, { variables, sessionStore }),
+        prefilledValue: getPrefilledInputValue(variables)(block),
+      };
     }
     case InputBlockType.DATE: {
       return parseDateInput(block, {
@@ -60,16 +64,10 @@ export const formatInputForChatResponse = async (
       });
     }
     case InputBlockType.RATING: {
-      return deepParseVariables(
-        {
-          ...block,
-          prefilledValue: getPrefilledInputValue(variables)(block),
-        },
-        {
-          variables,
-          sessionStore,
-        },
-      );
+      return {
+        ...deepParseVariables(block, { variables, sessionStore }),
+        prefilledValue: getPrefilledInputValue(variables)(block),
+      };
     }
     case InputBlockType.CARDS: {
       return injectVariableValuesInCardsBlock(block, {
@@ -78,48 +76,10 @@ export const formatInputForChatResponse = async (
       });
     }
     default: {
-      return deepParseVariables(
-        {
-          ...block,
-          runtimeOptions: await computeRuntimeOptions(block, {
-            sessionStore,
-            variables,
-            isPreview,
-            workspaceId,
-          }),
-          prefilledValue: getPrefilledInputValue(variables)(block),
-        },
-        {
-          variables,
-          sessionStore,
-        },
-      );
-    }
-  }
-};
-
-const computeRuntimeOptions = (
-  block: InputBlock,
-  {
-    sessionStore,
-    variables,
-    isPreview,
-    workspaceId,
-  }: {
-    sessionStore: SessionStore;
-    variables: Variable[];
-    isPreview: boolean;
-    workspaceId: string;
-  },
-): Promise<RuntimeOptions> | undefined => {
-  switch (block.type) {
-    case InputBlockType.PAYMENT: {
-      return computePaymentInputRuntimeOptions(block.options, {
-        sessionStore,
-        variables,
-        isPreview,
-        workspaceId,
-      });
+      return {
+        ...deepParseVariables(block, { variables, sessionStore }),
+        prefilledValue: getPrefilledInputValue(variables)(block),
+      };
     }
   }
 };

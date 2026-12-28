@@ -10,6 +10,7 @@ import type { SmtpCredentials } from "@typebot.io/credentials/schemas";
 import { renderDefaultBotNotificationEmail } from "@typebot.io/emails/transactional/DefaultBotNotificationEmail";
 import { env } from "@typebot.io/env";
 import { parseUnknownError } from "@typebot.io/lib/parseUnknownError";
+import { resolveSmtpHost } from "@typebot.io/lib/ssrf/resolveSmtpHost";
 import {
   byId,
   isDefined,
@@ -116,6 +117,9 @@ export const executeSendEmailBlock = async ({
       replyTo: options.replyTo
         ? parseVariables(options.replyTo, { variables, sessionStore })
         : undefined,
+      uploadOwnerId:
+        state.typebotsQueue.findLast((entry) => entry.resultId === resultId)
+          ?.typebot.id ?? id,
       fileUrls: getFileUrls(variables)(options.attachmentsVariableId),
       isCustomBody: options.isCustomBody,
       isBodyCode: options.isBodyCode,
@@ -146,6 +150,7 @@ const sendEmail = async ({
   isBodyCode,
   isCustomBody,
   fileUrls,
+  uploadOwnerId,
   workspaceId,
   resultId,
   sessionStore,
@@ -162,6 +167,7 @@ const sendEmail = async ({
   typebot: Pick<TypebotInSession, "id" | "variables">;
   answers: AnswerInSessionState[];
   fileUrls?: string | string[];
+  uploadOwnerId: string;
   workspaceId: string;
   resultId: string;
   sessionStore: SessionStore;
@@ -177,10 +183,6 @@ const sendEmail = async ({
     host,
     port,
     secure: isTlsEnabled ?? undefined,
-    auth: {
-      user: username,
-      pass: password,
-    },
   };
 
   const emailBody = await getEmailBody({
@@ -207,7 +209,6 @@ const sendEmail = async ({
     });
     return logs;
   }
-  const transporter = createTransport(transportConfig);
   const fromName = isEmpty(replyToName) ? from.name : replyToName;
   const email: Mail.Options = {
     from: fromName ? `"${fromName}" <${from.email}>` : from.email,
@@ -218,7 +219,7 @@ const sendEmail = async ({
     subject,
     attachments: await parseEmailAttachments({
       fileUrls,
-      typebotId: typebot.id,
+      typebotId: uploadOwnerId,
       resultId,
     }),
     disableFileAccess: true,
@@ -232,16 +233,36 @@ const sendEmail = async ({
     });
   sessionStore.setPrevHash(hash);
 
+  // The instance's own SMTP server is set by its operator and may be private.
+  const destination =
+    credentialsId === "default"
+      ? { host }
+      : await resolveSmtpHost(host ?? "").catch(() => undefined);
+  if (!destination) {
+    logs.push({
+      status: "error",
+      description: sendEmailErrorDescription,
+      details: JSON.stringify({
+        error: unusableSmtpHostMessage,
+        transportConfig,
+        email,
+      }),
+    });
+    return logs;
+  }
+
   try {
+    const transporter = createTransport({
+      ...transportConfig,
+      ...destination,
+      auth: { user: username, pass: password },
+    });
     await transporter.sendMail(email);
     logs.push({
       status: "success",
       description: sendEmailSuccessDescription,
       details: JSON.stringify({
-        transportConfig: {
-          ...transportConfig,
-          auth: { user: transportConfig.auth.user, pass: "******" },
-        },
+        transportConfig,
         email,
       }),
     });
@@ -250,17 +271,37 @@ const sendEmail = async ({
       status: "error",
       description: sendEmailErrorDescription,
       details: JSON.stringify({
-        error: err instanceof Error ? err.toString() : err,
-        transportConfig: {
-          ...transportConfig,
-          auth: { user: transportConfig.auth.user, pass: "******" },
-        },
+        error: getSmtpErrorMessage(err),
+        transportConfig,
         email,
       }),
     });
   }
 
   return logs;
+};
+
+// Deliberately the same for an unknown and a refused host.
+const unusableSmtpHostMessage =
+  "The SMTP host is unknown or not allowed. Check its name and use a public SMTP server, or one your instance administrator allows.";
+
+// Deliberately the same for every failure without an SMTP error code.
+const noSmtpErrorCodeMessage =
+  "No error code from the SMTP server. Check the SMTP host, port and TLS setting, then the recipients and attachments.";
+
+// SMTP servers can echo authentication data in their replies.
+const getSmtpErrorMessage = (error: unknown) => {
+  if (
+    error &&
+    typeof error === "object" &&
+    "responseCode" in error &&
+    typeof error.responseCode === "number" &&
+    Number.isInteger(error.responseCode) &&
+    error.responseCode >= 400 &&
+    error.responseCode < 600
+  )
+    return `${sendEmailErrorDescription} (SMTP ${error.responseCode})`;
+  return noSmtpErrorCodeMessage;
 };
 
 const getEmailInfo = async (

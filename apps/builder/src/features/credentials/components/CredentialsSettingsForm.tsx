@@ -18,6 +18,8 @@ import { type SVGProps, useMemo, useRef, useState } from "react";
 import { BasicSelect } from "@/components/inputs/BasicSelect";
 import { StripeLogo } from "@/components/logos/StripeLogo";
 import { WhatsAppLogo } from "@/components/logos/WhatsAppLogo";
+import { GoogleSheetsReconnectButton } from "@/features/blocks/integrations/googleSheets/components/GoogleSheetsReconnectButton";
+import { getGoogleSheetsConnectionLabel } from "@/features/blocks/integrations/googleSheets/helpers/getGoogleSheetsConnectionLabel";
 import { BlockIcon } from "@/features/editor/components/BlockIcon";
 import { BlockLabel } from "@/features/editor/components/BlockLabel";
 import { useWorkspace } from "@/features/workspace/WorkspaceProvider";
@@ -44,7 +46,7 @@ export const CredentialsSettingsForm = () => {
     type: Credentials["type"];
   }>();
   const [deletingCredentialsId, setDeletingCredentialsId] = useState<string>();
-  const { workspace } = useWorkspace();
+  const { workspace, currentUserMode } = useWorkspace();
   const { data, isLoading, refetch } = useQuery(
     orpc.credentials.listCredentials.queryOptions({
       input:
@@ -102,7 +104,11 @@ export const CredentialsSettingsForm = () => {
           </Menu.TriggerButton>
           <Menu.Popup>
             {credentialsTypes
-              .filter((type) => !isHiddenType(type))
+              .filter(
+                (type) =>
+                  !isHiddenType(type) &&
+                  (selectedScope === "workspace" || type !== "google sheets"),
+              )
               .map((type) => (
                 <Menu.Item
                   key={type}
@@ -134,10 +140,33 @@ export const CredentialsSettingsForm = () => {
                 <div className="flex flex-col gap-2" key={cred.id}>
                   <CredentialsItem
                     type={cred.type}
-                    name={cred.name}
+                    name={
+                      cred.type === "google sheets"
+                        ? getGoogleSheetsConnectionLabel(
+                            cred,
+                            credentials[type],
+                          )
+                        : cred.name
+                    }
                     isDeleting={deletingCredentialsId === cred.id}
+                    reconnect={
+                      cred.type === "google sheets" &&
+                      selectedScope === "workspace" &&
+                      workspace &&
+                      currentUserMode === "write"
+                        ? {
+                            workspaceId: workspace.id,
+                            credentialsId: cred.id,
+                            expectedEmail: cred.name,
+                          }
+                        : undefined
+                    }
                     onEditClick={
-                      isNonEditableType(cred.type) || isHiddenType(cred.type)
+                      isNonEditableType(cred.type) ||
+                      isHiddenType(cred.type) ||
+                      (selectedScope === "workspace" &&
+                        currentUserMode !== "write" &&
+                        (cred.type === "whatsApp" || cred.type === "gmail"))
                         ? undefined
                         : () => {
                             setEditingCredentials({
@@ -217,7 +246,10 @@ export const CredentialsSettingsForm = () => {
           setIsUpdateDialogOpened(false);
         }}
         isOpen={isUpdateDialogOpened}
-        onClose={() => setIsUpdateDialogOpened(false)}
+        onClose={() => {
+          setEditingCredentials(undefined);
+          setIsUpdateDialogOpened(false);
+        }}
       />
     </div>
   );
@@ -267,11 +299,17 @@ const CredentialsLabel = ({
 };
 
 const CredentialsItem = ({
+  reconnect,
   isDeleting,
   onEditClick,
   onDeleteClick,
   ...cred
 }: Pick<Credentials, "name" | "type"> & {
+  reconnect?: {
+    workspaceId: string;
+    credentialsId: string;
+    expectedEmail: string;
+  };
   isDeleting: boolean;
   onEditClick?: () => void;
   onDeleteClick: () => void;
@@ -282,8 +320,11 @@ const CredentialsItem = ({
 
   return (
     <div className="flex items-center gap-2 justify-between py-2">
-      <p className="text-sm">{cred.name}</p>
+      <p className="min-w-0 break-all text-sm">{cred.name}</p>
       <div className="flex items-center gap-2">
+        {reconnect && (
+          <GoogleSheetsReconnectButton {...reconnect} label={cred.name} />
+        )}
         {onEditClick && (
           <Button
             aria-label="Edit"

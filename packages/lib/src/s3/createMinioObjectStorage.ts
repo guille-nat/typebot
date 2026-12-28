@@ -11,13 +11,12 @@ export const createMinioObjectStorage = ({
   bucketName,
 }: Props): ObjectStorage => ({
   putObject: async ({ key, body, size, headers }) => {
-    await client.putObject(
-      bucketName,
-      key,
-      body,
-      size,
-      toMinioMetadata(headers),
-    );
+    const metadata = toMinioMetadata(headers);
+    if (size === undefined) {
+      await client.putObject(bucketName, key, body, metadata);
+      return;
+    }
+    await client.putObject(bucketName, key, body, size, metadata);
   },
   getTempUrl: ({ key, expiresInSeconds }) =>
     client.presignedGetObject(bucketName, key, expiresInSeconds),

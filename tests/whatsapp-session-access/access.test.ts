@@ -4,15 +4,17 @@ import { beforeEach, expect, mock, test } from "bun:test";
 // handlers and the internal WhatsApp resume orchestrator are imported unchanged.
 const makeSession = (whatsApp: boolean, resultId: string | undefined) => ({
   id: "wa-109321812345678-33600000000",
+  createdAt: new Date(),
   updatedAt: new Date(),
   isReplying: false,
   state: {
+    workspaceId: "test-workspace",
     currentBlockId: "block",
     whatsApp: whatsApp
       ? { contact: { name: "Synthetic contact", phoneNumber: "33600000000" } }
       : undefined,
     allowedOrigins: ["https://allowed.example"],
-    expiryTimeout: 14400000,
+    expiryTimeout: whatsApp ? 14400000 : undefined,
     typebotsQueue: [
       { resultId, typebot: { id: "test-bot", groups: [], variables: [] } },
     ],
@@ -33,8 +35,11 @@ const saveLogs = mock(async () => {});
 const startSession = mock(async () => {
   throw new Error("Unexpected session creation");
 });
+const findTypebotToStart = mock(async () => {
+  throw new Error("Unexpected typebot lookup");
+});
 const stream = mock(
-  async () =>
+  async (): Promise<ReadableStream | undefined> =>
     new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("synthetic stream"));
@@ -48,9 +53,22 @@ mock.module("@typebot.io/env", () => ({
 }));
 mock.module("@typebot.io/chat-session/queries/getSession", () => ({
   getSession: async () => session,
+  getSessionWithStoredCreatedAt: async () => ({
+    session,
+    storedCreatedAt: session?.createdAt,
+  }),
 }));
-mock.module("@typebot.io/chat-session/queries/upsertSession", () => ({
-  upsertSession: async () => ({}),
+mock.module("@typebot.io/chat-session/queries/claimSessionStart", () => ({
+  claimSessionStart: async () => new Date(),
+}));
+mock.module("@typebot.io/chat-session/queries/claimSessionTurn", () => ({
+  claimSessionTurn: async () => new Date(),
+}));
+mock.module("@typebot.io/chat-session/queries/releaseSessionTurn", () => ({
+  releaseSessionTurn: async () => ({ count: 1 }),
+}));
+mock.module("@typebot.io/chat-session/queries/markSessionAsReplying", () => ({
+  markSessionAsReplying: async () => ({ isSessionReplaced: false }),
 }));
 mock.module("@typebot.io/chat-session/queries/updateSession", () => ({
   updateSession: async () => ({}),
@@ -82,9 +100,6 @@ mock.module("@typebot.io/credentials/getCredentials", () => ({
   getCredentials: async () => {
     throw new Error("Unexpected credentials lookup");
   },
-}));
-mock.module("@typebot.io/credentials/decryptV2", () => ({
-  decryptV2: async () => ({}),
 }));
 mock.module("@typebot.io/credentials/decrypt", () => ({
   decrypt: async () => ({}),
@@ -119,6 +134,9 @@ mock.module("../../packages/whatsapp/src/sendWhatsAppTypingIndicator", () => ({
 }));
 mock.module("../../packages/whatsapp/src/startWhatsAppSession", () => ({
   startWhatsAppSession: startSession,
+}));
+mock.module("../../packages/whatsapp/src/findPublicTypebotToStart", () => ({
+  findPublicTypebotToStart: findTypebotToStart,
 }));
 
 mock.module("../../packages/bot-engine/src/parseDynamicTheme", () => ({
@@ -198,6 +216,7 @@ beforeEach(() => {
     saveState,
     saveLogs,
     startSession,
+    findTypebotToStart,
     stream,
     sendReply,
   ])
@@ -221,6 +240,7 @@ for (const origin of [
         saveState,
         saveLogs,
         startSession,
+        findTypebotToStart,
         stream,
       ])
         expect(effect).not.toHaveBeenCalled();
@@ -272,32 +292,85 @@ test("web allowed-origin policy still rejects an unrelated origin", async () => 
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   expect(continueFlow).not.toHaveBeenCalled();
 });
+const receiveWhatsAppMessage = (
+  props: Pick<
+    Parameters<typeof resumeWhatsAppFlow>[0],
+    "sessionId" | "callFrom" | "contact"
+  >,
+) =>
+  resumeWhatsAppFlow({
+    ...props,
+    credentialsData: {
+      provider: "meta",
+      phoneNumberId: "109321812345678",
+      systemUserAccessToken: "synthetic-not-a-token",
+    },
+    workspaceId: "test-workspace",
+    credentialsId: "test-credentials",
+    receivedMessages: [
+      {
+        type: "text",
+        text: { body: "test reply" },
+        from: "33600000000",
+        id: "test-message",
+        timestamp: String(Math.floor(Date.now() / 1000)),
+      },
+    ],
+  });
 for (const callFrom of [undefined, "webhook"] as const) {
   test(`internal WhatsApp continuation remains available, callFrom=${callFrom}`, async () => {
-    await resumeWhatsAppFlow({
-      sessionId: session!.id,
-      credentialsData: {
-        provider: "meta",
-        phoneNumberId: "109321812345678",
-        systemUserAccessToken: "synthetic-not-a-token",
-      },
-      phoneNumberId: "109321812345678",
-      workspaceId: "test-workspace",
-      credentialsId: "test-credentials",
-      callFrom,
-      receivedMessages: [
-        {
-          type: "text",
-          text: { body: "test reply" },
-          from: "33600000000",
-          id: "test-message",
-          timestamp: String(Math.floor(Date.now() / 1000)),
-        },
-      ],
-    });
+    await receiveWhatsAppMessage({ sessionId: session!.id, callFrom });
     expect(continueFlow).toHaveBeenCalledTimes(1);
     expect(saveState).toHaveBeenCalledTimes(1);
     expect(sendReply).toHaveBeenCalledTimes(1);
+  });
+}
+
+for (const [version, handler] of [
+  ["v1", handleSendMessageV1],
+  ["v2", handleSendMessageV2],
+] as const) {
+  test(`a web session sharing a WhatsApp ID is not a WhatsApp conversation, sendMessage ${version}`, async () => {
+    const webSession = makeSession(false, "result");
+    session = null;
+    startSession.mockResolvedValueOnce({
+      messages: [],
+      newSessionState: webSession.state,
+      visitedEdges: [],
+      setVariableHistory: [],
+    });
+    const storeSession = async ({ sessionId, session: saved }) => {
+      session = { ...webSession, id: sessionId.id, state: saved.state };
+      return { id: sessionId.id };
+    };
+    saveState
+      .mockImplementationOnce(storeSession)
+      .mockImplementationOnce(storeSession);
+    await handler({
+      input: {
+        sessionId: webSession.id,
+        startParams: { typebot: "other-bot" },
+      },
+      context: { user: null },
+    });
+    expect(session?.id).toBe(webSession.id);
+
+    findTypebotToStart.mockResolvedValueOnce({
+      settings: {},
+      typebot: { id: "contact-bot", publicId: "contact-bot" },
+    });
+    startSession.mockResolvedValueOnce({
+      messages: [],
+      newSessionState: makeSession(true, "contact-result").state,
+      visitedEdges: [],
+      setVariableHistory: [],
+    });
+    await receiveWhatsAppMessage({
+      sessionId: webSession.id,
+      contact: { name: "Synthetic contact", phoneNumber: "33600000000" },
+    });
+
+    expect(session?.state.typebotsQueue[0].resultId).toBe("contact-result");
   });
 }
 
@@ -335,10 +408,30 @@ test("viewer streaming route returns no stream for WhatsApp", async () => {
     }),
     { params: Promise.resolve({ sessionId: session!.id }) },
   );
-  // Legacy viewer route encodes errors in JSON and retains HTTP 200.
+  expect(response.status).toBe(404);
   expect(await response.json()).toEqual({
     status: 404,
     message: "Could not find session",
   });
   expect(stream).not.toHaveBeenCalled();
+});
+
+test("viewer streaming route returns HTTP 404 for missing historical credentials", async () => {
+  session = makeSession(false, "result");
+  stream.mockResolvedValueOnce(undefined);
+  const { POST } = await import(
+    "../../apps/viewer/src/app/api/v2/sessions/[sessionId]/streamMessage/route"
+  );
+  const response = await POST(
+    new Request("http://localhost/api/v2/sessions/test/streamMessage", {
+      method: "POST",
+      body: JSON.stringify({ messages: [] }),
+    }),
+    { params: Promise.resolve({ sessionId: session.id }) },
+  );
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({
+    status: 404,
+    message: "Credentials not found",
+  });
 });

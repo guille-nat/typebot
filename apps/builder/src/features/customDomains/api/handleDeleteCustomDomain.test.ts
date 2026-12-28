@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { Plan } from "@typebot.io/prisma/enum";
 
 const workspaceFindFirst = mock();
-const customDomainFindFirst = mock();
 const customDomainDeleteMany = mock();
 const kyDelete = mock();
 
@@ -24,7 +24,6 @@ mock.module("@typebot.io/prisma", () => ({
       findFirst: workspaceFindFirst,
     },
     customDomain: {
-      findFirst: customDomainFindFirst,
       deleteMany: customDomainDeleteMany,
     },
   },
@@ -35,20 +34,18 @@ const { handleDeleteCustomDomain } = await import("./handleDeleteCustomDomain");
 describe("handleDeleteCustomDomain", () => {
   beforeEach(() => {
     workspaceFindFirst.mockReset();
-    customDomainFindFirst.mockReset();
     customDomainDeleteMany.mockReset();
     kyDelete.mockReset();
 
     workspaceFindFirst.mockResolvedValue({
       members: [{ userId: "user-id", role: "ADMIN" }],
+      customDomains: [{ name: "owned.example.com" }],
     });
     kyDelete.mockResolvedValue({});
     customDomainDeleteMany.mockResolvedValue({ count: 1 });
   });
 
   it("does not delete an external domain when it is not owned by the workspace", async () => {
-    customDomainFindFirst.mockResolvedValue(null);
-
     await expect(
       handleDeleteCustomDomain({
         input: {
@@ -59,26 +56,16 @@ describe("handleDeleteCustomDomain", () => {
           user: { id: "user-id" },
         },
       }),
-    ).rejects.toBeDefined();
-
-    expect(customDomainFindFirst).toHaveBeenCalledWith({
-      where: {
-        name: "other-workspace.example.com",
-        workspaceId: "workspace-id",
-      },
-      select: {
-        name: true,
-      },
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Custom domain not found",
     });
+
     expect(kyDelete).not.toHaveBeenCalled();
     expect(customDomainDeleteMany).not.toHaveBeenCalled();
   });
 
   it("deletes an owned external domain and the matching database record", async () => {
-    customDomainFindFirst.mockResolvedValue({
-      name: "owned.example.com",
-    });
-
     await expect(
       handleDeleteCustomDomain({
         input: {
@@ -103,5 +90,55 @@ describe("handleDeleteCustomDomain", () => {
         workspaceId: "workspace-id",
       },
     });
+  });
+
+  it("deletes a domain of a workspace that is no longer on the Pro plan", async () => {
+    workspaceFindFirst.mockResolvedValue({
+      plan: Plan.FREE,
+      members: [{ userId: "user-id", role: "ADMIN" }],
+      customDomains: [{ name: "owned.example.com" }],
+    });
+
+    await expect(
+      handleDeleteCustomDomain({
+        input: { workspaceId: "workspace-id", name: "owned.example.com" },
+        context: { user: { id: "user-id" } },
+      }),
+    ).resolves.toEqual({ message: "success" });
+  });
+
+  it("deletes a domain registered with uppercase letters from its listed name", async () => {
+    workspaceFindFirst.mockResolvedValue({
+      members: [{ userId: "user-id", role: "ADMIN" }],
+      customDomains: [{ name: "Owned.Example.com" }],
+    });
+
+    await expect(
+      handleDeleteCustomDomain({
+        input: { workspaceId: "workspace-id", name: "owned.example.com" },
+        context: { user: { id: "user-id" } },
+      }),
+    ).resolves.toEqual({ message: "success" });
+
+    expect(customDomainDeleteMany).toHaveBeenCalledWith({
+      where: { name: "Owned.Example.com", workspaceId: "workspace-id" },
+    });
+  });
+
+  it("does not call Vercel when the stored name is not a domain", async () => {
+    workspaceFindFirst.mockResolvedValue({
+      members: [{ userId: "user-id", role: "ADMIN" }],
+      customDomains: [{ name: ".." }],
+    });
+
+    await expect(
+      handleDeleteCustomDomain({
+        input: { workspaceId: "workspace-id", name: ".." },
+        context: { user: { id: "user-id" } },
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(kyDelete).not.toHaveBeenCalled();
+    expect(customDomainDeleteMany).not.toHaveBeenCalled();
   });
 });

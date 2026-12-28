@@ -119,6 +119,40 @@ model Workspace {
   spaces                        Space[]
 }
 
+// Independent of the owner's lifetime so retries survive cascades.
+model PendingFileDeletion {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  typebotId     String
+  resultIds     Json
+  deleteBot     Boolean
+  exportVersion String?
+  stores        Json
+  recheck       Boolean  @default(false)
+  nextAttemptAt DateTime @default(now())
+
+  @@index([nextAttemptAt])
+  @@index([typebotId])
+}
+
+// Survives the workspace so interrupted cleanup can resume after the delete commits.
+model PendingWorkspaceCleanup {
+  workspaceId           String    @id
+  requestedById         String?
+  claimableCustomPlanId String?   @unique
+  checkoutExpiresAt     DateTime
+  stripeIds             Json
+  stripeIdToRecheck     String?
+  stripeRecheckAt       DateTime?
+  hasFilesToDelete      Boolean
+  // A non-null workflowId is handed off to Effect. A null claimedUntil
+  // means the durable workflow has started and owns all subsequent retries.
+  workflowId            String?
+  claimedUntil          DateTime?
+
+  @@index([claimedUntil])
+}
+
 model Space {
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
@@ -170,6 +204,7 @@ model CustomDomain {
 
 model Credentials {
   id          String    @id @default(cuid())
+  refreshReservationId   String?
   createdAt   DateTime  @default(now())
   workspaceId String
   data        String    @db.Text
@@ -183,6 +218,7 @@ model Credentials {
 
 model UserCredentials {
   id        String   @id @default(cuid())
+  refreshReservationId String?
   createdAt DateTime @default(now())
   userId    String
   data      String   @db.Text
@@ -238,6 +274,7 @@ model Typebot {
   publicId                String?                   @unique
   customDomain            String?                   @unique
   workspaceId             String
+  resultsExportVersion    String?
   resultsTablePreferences Json?
   folder                  DashboardFolder?          @relation(fields: [folderId], references: [id])
   workspace               Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

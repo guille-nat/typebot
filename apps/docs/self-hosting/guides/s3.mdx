@@ -64,6 +64,16 @@ If you are using the amazon console online you should paste it like this :
   }
   ```
 
+  Don't grant anonymous users any other permission. Typebot signs its own uploads and deletions with your S3 keys. If you set up MinIO from our Docker example before v3.21, [secure your existing storage](../deploy/docker#secure-an-existing-storage).
+
+- Dedicated hostname: serve the bucket from its own hostname, such as `storage.domain.com`, and not from the hostname of your builder or viewer. This also applies to `S3_PUBLIC_CUSTOM_DOMAIN`.
+
+<Note>
+  Anyone filling in a bot can upload files to the bucket. If it has to share a
+  hostname with your builder or viewer, configure your reverse proxy to remove
+  the query string from `GET` and `HEAD` requests to files under `public/`.
+</Note>
+
 ## How to set up CORS policy?
 
 Some S3 providers like AWS provide a user interface that allows you to directly enter a bucket policy. However, other providers might not provide such an interface. In this case, you can set up the CORS policy from the command line.
@@ -133,3 +143,35 @@ To set up an S3 bucket policy from the command line, you can use the AWS Command
    ```
 
    After running the command, AWS will respond with the policy's JSON representation if the operation is successful. You should see the response output confirming the policy has been added to the bucket.
+
+## Deleting files with bots and results
+
+Configure the same buckets in the builder and every cleanup worker. The primary bucket uses the regular S3 settings. If a second bucket holds copies under the same keys, set all five server-side variables below before accepting deletions.
+
+| Variable | Value |
+| --- | --- |
+| `S3_CLEANUP_ENDPOINT` | HTTPS host without a scheme, e.g. `<account>.eu.r2.cloudflarestorage.com` for R2 in the EU |
+| `S3_CLEANUP_REGION` | Bucket region, or `auto` for R2 |
+| `S3_CLEANUP_BUCKET` | Second bucket name |
+| `S3_CLEANUP_ACCESS_KEY` | Access key scoped to the second bucket |
+| `S3_CLEANUP_SECRET_KEY` | Matching secret key |
+
+Grant the cleanup process permission to list and delete objects in the relevant prefixes. Test both stores with disposable files before rollout. The second bucket is only used for deletion. Keep each configured endpoint and bucket available until its pending deletions finish.
+
+Pause new deletions and wait for existing requests to finish before applying the migration. Confirm the storage settings and any retention holds first. The new builder can run against the previous schema. In that state, it only cleans up public bot and result files in the primary bucket. Those requests will not be queued retroactively. A partially migrated schema blocks the operation. The application database user must be able to see the schema metadata of the tables it uses.
+
+The migration activates the full cleanup process. The builder queues work in the same transaction as the archive and attempts cleanup after commit. If storage is unavailable, retry the queued work. Repeating a bulk deletion could include newer results. The workflows service checks the queue every minute. Without that service, schedule the following command every minute from the repository root with the same database and storage settings.
+
+```sh
+bunx nx run @typebot.io/scripts:files:cleanup -- --confirm
+```
+
+Monitor overdue rows in `PendingFileDeletion`. A successful pass schedules another check one hour later for uploads that were already in progress. Deleting a result invalidates earlier exports of that bot. Existing cached responses, retained object versions and external copies have separate retention policies.
+
+To put workspaces on hold, set `S3_FILE_DELETION_HOLD_WORKSPACE_IDS` to a comma-separated list of workspace IDs. Use `*` to pause deletions across all workspaces while preparing the migration. Configure the same value in the builder, viewer, workers and cleanup scripts. For the monthly GitHub Actions job, set the repository secret of the same name. Restart or redeploy every service and drain in-flight requests before relying on the hold.
+
+The hold blocks new bot, result and workspace deletion requests. It also protects stored files during retries and late uploads or exports, and excludes archived bots from monthly cleanup. Pending storage work can resume after the hold is lifted. An already accepted workspace deletion can still purge database rows and cancel subscriptions. Bucket lifecycle rules and direct storage operations remain independent. Preserve required evidence separately, including files with automatic expiration.
+
+A hold does not restrict reads. A public upload that finishes after its owner becomes unavailable can still be accessible even if the request returns a 403. An invalidated upload or export does not create its own cleanup request. Check these files when releasing a hold, including any public URLs and cached copies.
+
+The migration does not scan historical archives. Review older unowned temporary files separately. Configure a lifecycle policy for temporary template previews under `public/tmp/templates/` after checking retention requirements.

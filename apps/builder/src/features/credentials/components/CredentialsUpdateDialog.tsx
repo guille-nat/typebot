@@ -27,6 +27,7 @@ export const CredentialsUpdateDialog = ({
     <Dialog.Root isOpen={isOpen} onClose={onClose}>
       {editingCredentials && (
         <CredentialsUpdateDialogPopup
+          key={editingCredentials.id}
           editingCredentials={editingCredentials}
           onSubmit={onSubmit}
           scope={scope}
@@ -77,7 +78,7 @@ const CredentialsUpdateDialogPopup = ({
 
   if (editingCredentials.type === "http proxy") return null;
 
-  if (forgedBlocks[editingCredentials.type].auth?.type === "oauth")
+  if (editingCredentials.type === "gmail")
     return (
       <ForgedOAuthCredentialsUpdateDialogBody
         credentialsId={editingCredentials.id}

@@ -1,6 +1,7 @@
 import { createId } from "@paralleldrive/cuid2";
 import { getSharedAuthCookieDomain } from "@typebot.io/auth/helpers/getSharedAuthCookieDomain";
 import { env } from "@typebot.io/env";
+import { newSessionIdForApiTokens } from "@typebot.io/lib/apiTokenPolicy";
 import prisma from "@typebot.io/prisma";
 import { Plan } from "@typebot.io/prisma/enum";
 import * as jwt from "jsonwebtoken";
@@ -94,7 +95,13 @@ export const GET = async (req: NextRequest) => {
   const expires = new Date(Date.now() + SESSION_DURATION_MS);
 
   await prisma.session.create({
-    data: { sessionToken, userId: user.id, expires },
+    data: {
+      // Lets SSO users create API tokens once TYPEBOT_API_TOKEN_VALID_AFTER is set.
+      id: newSessionIdForApiTokens(),
+      sessionToken,
+      userId: user.id,
+      expires,
+    },
   });
 
   // Determine cookie name: NextAuth v5 uses __Secure- prefix on HTTPS

@@ -1,6 +1,7 @@
 import {
   BlobSASPermissions,
   BlobServiceClient,
+  RestError,
   StorageSharedKeyCredential,
 } from "@azure/storage-blob";
 import type { ObjectStorage, ObjectStorageHeaders } from "./ObjectStorage";
@@ -73,10 +74,20 @@ export const createAzureObjectStorage = ({
       await copyPoller.pollUntilDone();
     },
     listObjects: async function* (prefix) {
-      for await (const blob of getContainerClient(prefix).listBlobsFlat({
-        prefix,
-      })) {
-        yield { key: blob.name, size: blob.properties.contentLength ?? 0 };
+      try {
+        for await (const blob of getContainerClient(prefix).listBlobsFlat({
+          prefix,
+        }))
+          yield { key: blob.name, size: blob.properties.contentLength ?? 0 };
+      } catch (error) {
+        // The private container is optional until a private file is stored.
+        if (
+          !prefix.startsWith("public/") &&
+          error instanceof RestError &&
+          error.code === "ContainerNotFound"
+        )
+          return;
+        throw error;
       }
     },
     removeObject: async (key) => {

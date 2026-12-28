@@ -11,6 +11,7 @@ import {
 } from "@typebot.io/typebot/schemas/typebot";
 import type { User } from "@typebot.io/user/schemas";
 import { z } from "zod";
+import { hasProPerks } from "@/features/billing/helpers/hasProPerks";
 import { isCloudProdInstance } from "@/helpers/isCloudProdInstance";
 import { isPublicIdValid } from "../helpers/isPublicIdValid";
 import { isWriteTypebotForbidden } from "../helpers/isWriteTypebotForbidden";
@@ -18,6 +19,7 @@ import {
   isCustomDomainNotAvailable,
   isPublicIdNotAvailable,
   sanitizeCustomDomain,
+  sanitizeFolderId,
   sanitizeGroups,
   sanitizeSettings,
   sanitizeVariables,
@@ -125,6 +127,17 @@ export const handleUpdateTypebot = async ({
 
   if (
     typebot.customDomain &&
+    parseHostname(typebot.customDomain) !==
+      parseHostname(existingTypebot.customDomain) &&
+    !hasProPerks(existingTypebot.workspace)
+  )
+    throw new ORPCError("FORBIDDEN", {
+      message:
+        "Adding a custom domain requires the Pro plan or above. Upgrade your workspace, or save this bot without the new domain",
+    });
+
+  if (
+    typebot.customDomain &&
     existingTypebot.customDomain !== typebot.customDomain &&
     (await isCustomDomainNotAvailable({
       customDomain: typebot.customDomain,
@@ -183,7 +196,10 @@ export const handleUpdateTypebot = async ({
             "update",
           )
         : undefined,
-      folderId: typebot.folderId,
+      folderId: await sanitizeFolderId({
+        folderId: typebot.folderId,
+        workspaceId: existingTypebot.workspace.id,
+      }),
       variables:
         typebot.variables && groups
           ? sanitizeVariables({
@@ -242,6 +258,9 @@ export const handleUpdateTypebot = async ({
 
   return { typebot: migratedTypebot };
 };
+
+const parseHostname = (customDomain: string | null) =>
+  customDomain?.split("/")[0].toLowerCase();
 
 const disableWhatsAppSettings = (settings: unknown) => {
   const parsedSettings = settingsSchema.parse(settings);
